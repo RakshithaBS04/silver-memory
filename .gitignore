@@ -1,0 +1,64 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Build outputs
+/schoolfee-frontend/dist/
+/schoolfee-frontend/build/
+/SchoolFeeManagementAPI/bin/
+/SchoolFeeManagementAPI/obj/
+/SchoolFeeManagementAPI/*/bin/
+/SchoolFeeManagementAPI/*/obj/
+
+# Environment files
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*/.env
+*/.env.local
+
+# IDE files
+.vscode/
+.vs/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Receipts and uploads
+receipts/
+uploads/
+wwwroot/receipts/
+wwwroot/uploads/
+
+# Package files
+*.tgz
+*.tar.gz
+
+# Runtime files
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage
+coverage/
+*.lcov
+
+# Cache
+.cache/
+.parcel-cache/
+.eslintcache

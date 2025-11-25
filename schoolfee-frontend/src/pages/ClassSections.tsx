@@ -44,28 +44,10 @@ const ClassSections: React.FC = () => {
   const fetchClassSections = async () => {
     try {
       const response = await api.get('/ClassSection');
-      if (response.data.success) {
-        // Fetch staff assignments for each class section
-        const sectionsWithStaff = await Promise.all(
-          response.data.data.map(async (section: any) => {
-            try {
-              const staffResponse = await api.get(`/User/staff/by-class-section/${section.id}`);
-              const assignedStaff = staffResponse.data.success && staffResponse.data.data.length > 0 
-                ? `${staffResponse.data.data[0].firstName} ${staffResponse.data.data[0].lastName}`
-                : null;
-              return {
-                ...section,
-                classTeacher: assignedStaff
-              };
-            } catch (error) {
-              return {
-                ...section,
-                classTeacher: null
-              };
-            }
-          })
-        );
-        setClassSections(sectionsWithStaff);
+      if (response.data?.success) {
+        setClassSections(response.data.data || []);
+      } else {
+        setClassSections([]);
       }
     } catch (error) {
       console.error('Error fetching class sections:', error);

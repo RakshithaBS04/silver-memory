@@ -12,6 +12,7 @@ namespace SchoolFeeManagementAPI.Repositories
         public override async Task<IEnumerable<Student>> GetAllAsync()
         {
             return await _dbSet.Include(s => s.ClassSection)
+                              .Where(s => s.Status == StudentStatus.Approved)
                               .ToListAsync();
         }
 
@@ -26,14 +27,14 @@ namespace SchoolFeeManagementAPI.Repositories
         {
             return await _dbSet.Include(s => s.ClassSection)
                               .Include(s => s.ParentUser)
-                              .Where(s => s.ClassSectionId == classSectionId)
+                              .Where(s => s.ClassSectionId == classSectionId && s.Status == StudentStatus.Approved)
                               .ToListAsync();
         }
 
         public async Task<IEnumerable<Student>> GetByParentUserIdAsync(int parentUserId)
         {
             return await _dbSet.Include(s => s.ClassSection)
-                              .Where(s => s.ParentUserId == parentUserId)
+                              .Where(s => s.ParentUserId == parentUserId && s.Status == StudentStatus.Approved)
                               .ToListAsync();
         }
 

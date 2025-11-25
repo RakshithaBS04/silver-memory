@@ -43,71 +43,38 @@ const AdminDashboard: React.FC = () => {
 
   const fetchDashboardData = async () => {
     try {
-      // Parallel API calls for better performance
-      const [studentsRes, paymentsRes, usersRes, notificationsRes, pendingStudentsRes] = await Promise.all([
-        api.get('/Student').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/Payment').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/User').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/Notification/unread-count').catch(() => ({ data: { success: false, data: 0 } })),
-        api.get('/Student/pending-approvals').catch(() => ({ data: { success: false, data: [] } }))
-      ]);
-
-      // Use localStorage data for consistent calculations
-      const recentPayments = JSON.parse(localStorage.getItem('recentPayments') || '[]');
-      const paidItems = JSON.parse(localStorage.getItem('paidItems') || '[]');
- 
-      const totalRevenue = recentPayments.reduce((sum: number, p: any) => sum + p.amount, 0);
-      const totalPayments = recentPayments.length;
-    
-    const totalFees = 49900; // Current total with fines
-    const pendingAmount = Math.max(0, totalFees - totalRevenue);
-    
-    // Calculate overdue amounts with fines
-    const currentDate = new Date();
-    const overdueMonths = [
-      { dueDate: '2025-06-15', amount: 2600 },
-      { dueDate: '2025-07-15', amount: 2600 },
-      { dueDate: '2025-08-15', amount: 2600 },
-      { dueDate: '2025-09-15', amount: 2600 },
-      { dueDate: '2025-10-15', amount: 2600 },
-      { dueDate: '2025-11-15', amount: 2600 },
-    ].filter(month => {
-      const due = new Date(month.dueDate);
-      const isPaid = paidItems.some((item: any) => {
-        const itemDue = new Date(`${item.year}-${String(item.month).padStart(2, '0')}-15`);
-        return itemDue.getTime() === due.getTime();
-      });
-      return currentDate > due && !isPaid;
-    });
-    
-    const overdueAmount = overdueMonths.reduce((sum, month) => {
-      const due = new Date(month.dueDate);
-      const daysDiff = Math.floor((currentDate.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));
-      const fine = daysDiff * 50;
-      return sum + month.amount + fine;
-    }, 0);
-    
-      const pendingUsers = usersRes.data?.success ? usersRes.data.data.filter((u: any) => !u.isApproved).length : 0;
-      const pendingStudents = pendingStudentsRes.data?.success ? pendingStudentsRes.data.data.length : 0;
+      const response = await api.get('/Dashboard/consolidated');
+      const data = response.data?.data;
       
-      setStats({
-        totalStudents: studentsRes.data?.success ? studentsRes.data.data.length : 1,
-        totalPayments,
-        pendingPayments: pendingAmount > 0 ? 1 : 0,
-        totalRevenue,
-        pendingApprovals: pendingUsers + pendingStudents,
-        overduePayments: overdueAmount > 0 ? 1 : 0,
-      });
+      if (data && data.adminData) {
+        const adminData = data.adminData;
+        
+        setStats({
+          totalStudents: adminData.totalStudents || 0,
+          totalPayments: data.payments?.length || 0,
+          pendingPayments: adminData.pendingPaymentsCount || 0,
+          totalRevenue: adminData.totalFeesCollected || 0,
+          pendingApprovals: adminData.pendingApprovals || 0,
+          overduePayments: adminData.overduePayments || 0,
+        });
+      } else {
+        // No data available - set to zero
+        setStats({
+          totalStudents: 0,
+          totalPayments: 0,
+          pendingPayments: 0,
+          totalRevenue: 0,
+          pendingApprovals: 0,
+          overduePayments: 0,
+        });
+      }
     } catch (error) {
       console.error('Dashboard data fetch error:', error);
-      // Fallback to localStorage calculations
-      const recentPayments = JSON.parse(localStorage.getItem('recentPayments') || '[]');
-      const totalRevenue = recentPayments.reduce((sum: number, p: any) => sum + p.amount, 0);
       setStats({
-        totalStudents: 1,
-        totalPayments: recentPayments.length,
+        totalStudents: 0,
+        totalPayments: 0,
         pendingPayments: 0,
-        totalRevenue,
+        totalRevenue: 0,
         pendingApprovals: 0,
         overduePayments: 0,
       });
@@ -436,7 +403,7 @@ const AdminDashboard: React.FC = () => {
                     </Box>
                     <LinearProgress 
                       variant="determinate" 
-                      value={stats.overduePayments > 0 ? 60 : 2} 
+                      value={stats.overduePayments > 0 ? Math.min(stats.overduePayments * 15, 100) : 2} 
                       color="error"
                       sx={{ height: 8, borderRadius: 4 }}
                     />

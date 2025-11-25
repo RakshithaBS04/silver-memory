@@ -104,16 +104,7 @@ namespace SchoolFeeManagementAPI.Controllers
             return File(result.Data.PdfData, "application/pdf", result.Data.FileName);
         }
 
-        [HttpPost("generate-receipt/{paymentId}")]
-        [Authorize(Roles = "Admin,Staff")]
-        public async Task<ActionResult<ApiResponseDto<string>>> GenerateReceipt([Range(1, int.MaxValue)] int paymentId)
-        {
-            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
-                return Unauthorized("Invalid user");
-            
-            var result = await _paymentService.GenerateReceiptAsync(paymentId);
-            return result.Success ? Ok(result) : BadRequest(result);
-        }
+
 
         [HttpPost("send-reminders")]
         [Authorize(Roles = "Admin")]
@@ -147,12 +138,75 @@ namespace SchoolFeeManagementAPI.Controllers
             return result.Success ? Ok(result) : BadRequest(result);
         }
 
-        [HttpPost("test-notifications")]
-        [Authorize(Roles = "Admin")]
-        public async Task<ActionResult<ApiResponseDto<string>>> TestNotifications()
+
+
+        [HttpGet("main-payment")]
+        [Authorize(Roles = "Admin,Staff,Parent")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetMainPaymentData()
         {
-            var result = await _paymentService.TestNotificationsAsync();
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var userRole = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (string.IsNullOrEmpty(userRole))
+                return Unauthorized("Invalid role");
+            
+            var result = await _paymentService.GetMainPaymentDataAsync(userId, userRole);
             return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpGet("payment-portal")]
+        [Authorize(Roles = "Parent")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetPaymentPortalData()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var result = await _paymentService.GetPaymentPortalDataAsync(userId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpGet("payment-management")]
+        [Authorize(Roles = "Admin,Staff,Parent")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetPaymentManagementData()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var userRole = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (string.IsNullOrEmpty(userRole))
+                return Unauthorized("Invalid role");
+            
+            var result = await _paymentService.GetPaymentManagementDataAsync(userId, userRole);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpPost("bulk-payment")]
+        [Authorize(Roles = "Admin,Staff")]
+        public async Task<ActionResult<ApiResponseDto<BulkPaymentResultDto>>> ProcessBulkPayment([FromForm] BulkPaymentDto request)
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            if (!ModelState.IsValid)
+                return BadRequest(ModelState);
+            
+            var result = await _paymentService.ProcessBulkPaymentAsync(request, userId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpGet("export")]
+        [Authorize(Roles = "Admin,Staff")]
+        public async Task<ActionResult> ExportPayments(
+            [FromQuery] int? classId = null,
+            [FromQuery] int? month = null,
+            [FromQuery] int? year = null)
+        {
+            var result = await _paymentService.ExportPaymentsAsync(classId, month, year);
+            if (!result.Success || result.Data == null)
+                return BadRequest("Export failed");
+
+            return File(result.Data, "text/csv", $"payments_{DateTime.Now:yyyyMMdd}.csv");
         }
     }
 }

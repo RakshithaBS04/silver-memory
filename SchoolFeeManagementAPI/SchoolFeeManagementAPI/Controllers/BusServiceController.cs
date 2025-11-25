@@ -49,13 +49,14 @@ namespace SchoolFeeManagementAPI.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin,Staff,Parent")]
         public async Task<ActionResult<ApiResponseDto<IEnumerable<BusServiceRequestDto>>>> GetBusServiceRequests()
         {
             if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
                 return Unauthorized("Invalid user");
             
-            var result = await _busServiceService.GetBusServiceRequestsAsync();
+            var userRole = User.FindFirst(ClaimTypes.Role)?.Value;
+            var result = await _busServiceService.GetBusServiceRequestsByRoleAsync(userId, userRole!);
             return Ok(result);
         }
 

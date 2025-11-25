@@ -139,5 +139,60 @@ namespace SchoolFeeManagementAPI.Controllers
             var result = await _userService.GetPendingApprovalsAsync();
             return Ok(result);
         }
+
+        [HttpGet("main-users")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetMainUsersData()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var result = await _userService.GetMainUsersDataAsync();
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpPost("test-notifications")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<ApiResponseDto<string>>> TestNotifications()
+        {
+            var result = await _userService.TestNotificationsAsync();
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpPost("{parentUserId}/link-student/{studentId}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<ApiResponseDto<string>>> LinkParentToStudent([Range(1, int.MaxValue)] int parentUserId, [Required] string studentId)
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            if (string.IsNullOrWhiteSpace(studentId))
+                return BadRequest("Student ID is required");
+            
+            var result = await _userService.LinkParentToStudentAsync(parentUserId, studentId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpGet("check-parent-student-links")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<ApiResponseDto<string>>> CheckParentStudentLinks()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var result = await _userService.CheckParentStudentLinksAsync();
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpPost("fix-parent-student-links")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<ApiResponseDto<string>>> FixParentStudentLinks()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var result = await _userService.FixParentStudentLinksAsync();
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
     }
 }

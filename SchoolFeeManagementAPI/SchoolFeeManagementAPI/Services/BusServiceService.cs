@@ -119,13 +119,12 @@ namespace SchoolFeeManagementAPI.Services
                 if (parentUser != null)
                 {
                     await _emailService.SendEmailAsync(parentUser.Email, subject, message);
-                    if (!string.IsNullOrEmpty(parentUser.PhoneNumber))
-                        await _smsService.SendSmsAsync(parentUser.PhoneNumber, message);
+                    await _smsService.SendSmsAsync(parentUser.PhoneNumber ?? "default", message);
                 }
             }
             else
             {
-                await _smsService.SendSmsAsync(busServiceRequest.Student.ParentContact, message);
+                await _smsService.SendSmsAsync(busServiceRequest.Student.ParentContact ?? "default", message);
             }
 
             await _notificationService.CreateNotificationAsync(new CreateNotificationDto
@@ -143,6 +142,29 @@ namespace SchoolFeeManagementAPI.Services
         public async Task<ApiResponseDto<IEnumerable<BusServiceRequestDto>>> GetBusServiceRequestsAsync()
         {
             var requests = await _busServiceRequestRepository.GetAllAsync();
+            var requestDtos = _mapper.Map<List<BusServiceRequestDto>>(requests);
+            return ApiResponseDto<IEnumerable<BusServiceRequestDto>>.SuccessResponse(requestDtos);
+        }
+
+        public async Task<ApiResponseDto<IEnumerable<BusServiceRequestDto>>> GetBusServiceRequestsByRoleAsync(int userId, string userRole)
+        {
+            IEnumerable<BusServiceRequest> requests;
+            
+            switch (userRole)
+            {
+                case "Admin":
+                    requests = await _busServiceRequestRepository.GetAllAsync();
+                    break;
+                case "Staff":
+                    requests = await _busServiceRequestRepository.GetByStaffClassAsync(userId);
+                    break;
+                case "Parent":
+                    requests = await _busServiceRequestRepository.GetByParentUserIdAsync(userId);
+                    break;
+                default:
+                    return ApiResponseDto<IEnumerable<BusServiceRequestDto>>.ErrorResponse("Invalid user role");
+            }
+            
             var requestDtos = _mapper.Map<List<BusServiceRequestDto>>(requests);
             return ApiResponseDto<IEnumerable<BusServiceRequestDto>>.SuccessResponse(requestDtos);
         }

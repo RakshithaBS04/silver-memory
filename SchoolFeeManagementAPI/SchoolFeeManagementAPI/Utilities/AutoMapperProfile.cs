@@ -32,7 +32,9 @@ namespace SchoolFeeManagementAPI.Utilities
                 .ForMember(dest => dest.Section, opt => opt.MapFrom(src => src.ClassSection != null ? src.ClassSection.Section : string.Empty));
 
             // ClassSection mappings
-            CreateMap<ClassSection, ClassSectionDto>();
+            CreateMap<ClassSection, ClassSectionDto>()
+                .ForMember(dest => dest.ClassTeacher, opt => opt.MapFrom(src => 
+                    src.Staff.Any() ? $"{src.Staff.First().FirstName} {src.Staff.First().LastName}" : "Not Assigned"));
 
             // FeeStructure mappings
             CreateMap<FeeStructure, FeeStructureDto>()

@@ -15,5 +15,10 @@ namespace SchoolFeeManagementAPI.Interfaces.Services
         Task<ApiResponseDto<string>> DeleteUserAsync(int userId);
         Task<ApiResponseDto<string>> ApproveUserAsync(UserApprovalDto request);
         Task<ApiResponseDto<IEnumerable<PendingUserDto>>> GetPendingApprovalsAsync();
+        Task<ApiResponseDto<object>> GetMainUsersDataAsync();
+        Task<ApiResponseDto<string>> TestNotificationsAsync();
+        Task<ApiResponseDto<string>> LinkParentToStudentAsync(int parentUserId, string studentId);
+        Task<ApiResponseDto<string>> CheckParentStudentLinksAsync();
+        Task<ApiResponseDto<string>> FixParentStudentLinksAsync();
     }
 }

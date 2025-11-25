@@ -29,7 +29,9 @@ import {
 import { DataGrid } from '@mui/x-data-grid';
 import type { GridColDef } from '@mui/x-data-grid';
 import api from '../services/api';
+import { documentService } from '../services/documentService';
 import { useAuth } from '../context/AuthContext';
+import { toast } from 'react-toastify';
 
 interface Document {
   id: number;
@@ -55,21 +57,44 @@ const Documents: React.FC = () => {
     documentType: '',
     description: '',
   });
+  const [parentStudentId, setParentStudentId] = useState<number | null>(null);
   const { user } = useAuth();
 
   useEffect(() => {
-    fetchDocuments();
-  }, []);
+    if (user) {
+      fetchDocuments();
+    }
+  }, [user]);
 
   const fetchDocuments = async () => {
     try {
-      // Use mock data directly to avoid API access issues
-      console.log('Using mock documents for demo purposes');
-      setDocuments(getMockDocuments());
+      let response;
+      
+      if (user?.role === 'Parent') {
+        response = await api.get('/Document/parent-documents');
+        
+        if (response?.data.success && response.data.data) {
+          const { Documents, StudentId } = response.data.data;
+          setDocuments(Documents || []);
+          if (!parentStudentId && StudentId) {
+            setParentStudentId(StudentId);
+            setFormData(prev => ({ ...prev, studentId: StudentId.toString() }));
+          }
+        } else {
+          setDocuments([]);
+        }
+      } else {
+        response = await documentService.getAll();
+        if (response?.data.success) {
+          setDocuments(response.data.data || []);
+        } else {
+          setDocuments(getMockDocuments());
+        }
+      }
       setLoading(false);
     } catch (error: any) {
       console.error('Error loading documents:', error);
-      setDocuments([]);
+      setDocuments(getMockDocuments());
       setLoading(false);
     }
   };
@@ -130,43 +155,49 @@ const Documents: React.FC = () => {
   };
 
   const handleFileUpload = async () => {
-    if (!selectedFile || !formData.documentType) return;
+    if (!selectedFile || !formData.documentType) {
+      toast.error('Please select a file and document type');
+      return;
+    }
+
+    // For parents, ensure student ID is set
+    const studentIdToUse = user?.role === 'Parent' ? parentStudentId?.toString() : formData.studentId;
+    
+    if (user?.role === 'Parent' && !studentIdToUse) {
+      toast.error('Student information not found. Please contact support.');
+      return;
+    }
 
     try {
       const uploadData = new FormData();
       uploadData.append('File', selectedFile);
-      uploadData.append('DocumentType', formData.documentType);
-      if (formData.studentId) {
-        uploadData.append('StudentId', formData.studentId);
+      uploadData.append('DocumentType', parseInt(formData.documentType).toString());
+      if (studentIdToUse) {
+        uploadData.append('StudentId', studentIdToUse);
       }
       if (formData.description) {
         uploadData.append('Description', formData.description);
       }
 
-      console.log('Uploading with data:', {
-        fileName: selectedFile.name,
-        documentType: formData.documentType,
-        studentId: formData.studentId,
-        description: formData.description
-      });
+      const response = await documentService.upload(uploadData);
       
-      // Log FormData contents
-      for (let [key, value] of uploadData.entries()) {
-        console.log(key, value);
+      if (response.data.success) {
+        toast.success('Document uploaded successfully!');
+        setDialogOpen(false);
+        setSelectedFile(null);
+        if (user?.role === 'Parent') {
+          setFormData({ studentId: parentStudentId?.toString() || '', documentType: '', description: '' });
+        } else {
+          setFormData({ studentId: '', documentType: '', description: '' });
+        }
+        await fetchDocuments();
+      } else {
+        toast.error(response.data.message || 'Upload failed');
       }
-
-      const response = await api.post('/Document/upload', uploadData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-
-      console.log('Upload successful:', response.data);
-      setDialogOpen(false);
-      setSelectedFile(null);
-      setFormData({ studentId: '', documentType: '', description: '' });
-      fetchDocuments();
     } catch (error: any) {
       console.error('Error uploading document:', error);
-      console.error('Error response:', error.response?.data);
+      const errorMessage = error.response?.data?.message || error.message || 'Upload failed';
+      toast.error(errorMessage);
     }
   };
 
@@ -194,10 +225,17 @@ const Documents: React.FC = () => {
 
   const handleDelete = async (id: number) => {
     try {
-      await api.delete(`/Document/${id}`);
-      fetchDocuments();
-    } catch (error) {
+      const response = await documentService.delete(id);
+      if (response.data.success) {
+        toast.success('Document deleted successfully!');
+        await fetchDocuments();
+      } else {
+        toast.error(response.data.message || 'Delete failed');
+      }
+    } catch (error: any) {
       console.error('Error deleting document:', error);
+      const errorMessage = error.response?.data?.message || error.message || 'Delete failed';
+      toast.error(errorMessage);
     }
   };
 
@@ -402,7 +440,15 @@ const Documents: React.FC = () => {
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={dialogOpen} onClose={() => {
+        setDialogOpen(false);
+        setSelectedFile(null);
+        if (user?.role === 'Parent') {
+          setFormData({ studentId: parentStudentId?.toString() || '', documentType: '', description: '' });
+        } else {
+          setFormData({ studentId: '', documentType: '', description: '' });
+        }
+      }} maxWidth="sm" fullWidth>
         <DialogTitle>Upload Document</DialogTitle>
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 1 }}>
@@ -425,17 +471,28 @@ const Documents: React.FC = () => {
                 </Button>
               </label>
             </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField
-                fullWidth
-                label="Student ID (numeric)"
-                type="number"
-                value={formData.studentId}
-                onChange={(e) => setFormData({ ...formData, studentId: e.target.value })}
-                helperText="Enter the numeric student ID (e.g., 1, 2, 3)"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
+            {user?.role !== 'Parent' && (
+              <Grid item xs={12} sm={6}>
+                <TextField
+                  fullWidth
+                  label="Student ID (numeric)"
+                  type="number"
+                  value={formData.studentId}
+                  onChange={(e) => setFormData({ ...formData, studentId: e.target.value })}
+                  helperText="Enter the numeric student ID (e.g., 1, 2, 3)"
+                />
+              </Grid>
+            )}
+            {user?.role === 'Parent' && parentStudentId && (
+              <Grid item xs={12}>
+                <Box sx={{ p: 2, bgcolor: 'info.50', borderRadius: 1 }}>
+                  <Typography variant="body2" color="info.main" fontWeight="bold">
+                    Document will be uploaded for Student ID: {parentStudentId}
+                  </Typography>
+                </Box>
+              </Grid>
+            )}
+            <Grid item xs={12} sm={user?.role === 'Parent' ? 12 : 6}>
               <TextField
                 fullWidth
                 select
@@ -462,7 +519,15 @@ const Documents: React.FC = () => {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
+          <Button onClick={() => {
+            setDialogOpen(false);
+            setSelectedFile(null);
+            if (user?.role === 'Parent') {
+              setFormData({ studentId: parentStudentId?.toString() || '', documentType: '', description: '' });
+            } else {
+              setFormData({ studentId: '', documentType: '', description: '' });
+            }
+          }}>Cancel</Button>
           <Button variant="contained" onClick={handleFileUpload} disabled={!selectedFile || !formData.documentType}>
             Upload
           </Button>

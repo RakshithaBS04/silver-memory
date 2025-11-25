@@ -113,5 +113,32 @@ export const paymentService = {
     if (filters?.year) params.append('year', filters.year.toString());
     
     return api.get(`/Payment/statistics?${params.toString()}`);
+  },
+
+  // Export payments
+  exportPayments: (filters?: {
+    classId?: number;
+    month?: number;
+    year?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.classId) params.append('classId', filters.classId.toString());
+    if (filters?.month) params.append('month', filters.month.toString());
+    if (filters?.year) params.append('year', filters.year.toString());
+    
+    return api.get(`/Payment/export?${params.toString()}`, { responseType: 'blob' });
+  },
+
+  // Bulk payment processing
+  processBulkPayment: (data: any) => {
+    const formData = new FormData();
+    Object.entries(data).forEach(([key, value]) => {
+      if (value !== undefined && value !== null) {
+        formData.append(key, value.toString());
+      }
+    });
+    return api.post('/Payment/bulk-payment', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
   }
 };

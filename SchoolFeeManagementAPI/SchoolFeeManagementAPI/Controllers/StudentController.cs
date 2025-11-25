@@ -57,7 +57,7 @@ namespace SchoolFeeManagementAPI.Controllers
         }
 
         [HttpGet]
-        [Authorize(Roles = "Admin,Staff")]
+        [Authorize(Roles = "Admin,Staff,Parent")]
         public async Task<ActionResult<ApiResponseDto<IEnumerable<StudentDto>>>> GetStudents()
         {
             if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
@@ -123,6 +123,21 @@ namespace SchoolFeeManagementAPI.Controllers
                 return BadRequest(ModelState);
             
             var result = await _studentService.LinkParentToStudentAsync(request.StudentId, request.ParentUserId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpGet("consolidated")]
+        [Authorize(Roles = "Admin,Staff,Parent")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetConsolidatedStudentData()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var userRole = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (string.IsNullOrEmpty(userRole))
+                return Unauthorized("Invalid role");
+            
+            var result = await _studentService.GetConsolidatedStudentDataAsync(userId, userRole);
             return result.Success ? Ok(result) : BadRequest(result);
         }
     }

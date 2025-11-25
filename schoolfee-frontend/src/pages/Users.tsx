@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-// Force reload
+
 import {
   Box,
   Card,
@@ -82,51 +82,19 @@ const Users: React.FC = () => {
 
   const fetchAllData = async () => {
     try {
-      // Parallel API calls for better performance
       const [usersRes, pendingUsersRes, pendingStudentsRes, classesRes] = await Promise.all([
-        api.get('/User').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/User/pending-approvals').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/Student/pending-approvals').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/ClassSection').catch(() => ({ data: { success: false, data: [] } }))
+        api.get('/User'),
+        api.get('/User/pending-approvals'),
+        api.get('/Student/pending-approvals'),
+        api.get('/ClassSection')
       ]);
-
-      if (usersRes.data?.success) {
-        setUsers(usersRes.data.data);
-      } else {
-        // Fallback mock data
-        setUsers([
-          {
-            id: 1,
-            firstName: 'John',
-            lastName: 'Admin',
-            email: 'admin@school.com',
-            role: 'Admin',
-            isApproved: true,
-            phoneNumber: '+1234567890',
-            createdAt: '2024-01-01T10:00:00',
-          }
-        ]);
-      }
-
-      if (pendingUsersRes.data?.success) {
-        setPendingUsers(pendingUsersRes.data.data);
-      } else {
-        setPendingUsers([]);
-      }
-
-      if (pendingStudentsRes.data?.success) {
-        setPendingStudents(pendingStudentsRes.data.data);
-      } else {
-        setPendingStudents([]);
-      }
-
-      if (classesRes.data?.success) {
-        setClassSections(classesRes.data.data);
-      } else {
-        setClassSections([]);
-      }
+      
+      setUsers(usersRes.data?.success ? usersRes.data.data || [] : []);
+      setPendingUsers(pendingUsersRes.data?.success ? pendingUsersRes.data.data || [] : []);
+      setPendingStudents(pendingStudentsRes.data?.success ? pendingStudentsRes.data.data || [] : []);
+      setClassSections(classesRes.data?.success ? classesRes.data.data || [] : []);
     } catch (error) {
-      console.error('Users data fetch error:', error);
+      console.error('Error fetching data::', fallbackError);
       setUsers([]);
       setPendingUsers([]);
       setPendingStudents([]);
@@ -143,30 +111,8 @@ const Users: React.FC = () => {
         setUsers(response.data.data);
       }
     } catch (error) {
-      // Mock data
-      setUsers([
-        {
-          id: 1,
-          firstName: 'John',
-          lastName: 'Admin',
-          email: 'admin@school.com',
-          role: 'Admin',
-          isApproved: true,
-          phoneNumber: '+1234567890',
-          createdAt: '2024-01-01T10:00:00',
-        },
-        {
-          id: 2,
-          firstName: 'Jane',
-          lastName: 'Staff',
-          email: 'staff@school.com',
-          role: 'Staff',
-          isApproved: true,
-          phoneNumber: '+1234567891',
-          createdAt: '2024-01-05T14:30:00',
-          classSectionId: 1,
-        },
-      ]);
+      console.error('Error fetching users:', error);
+      setUsers([]);
     }
   };
 
@@ -177,19 +123,8 @@ const Users: React.FC = () => {
         setPendingUsers(response.data.data);
       }
     } catch (error) {
-      // Mock data
-      setPendingUsers([
-        {
-          id: 3,
-          firstName: 'Mike',
-          lastName: 'Parent',
-          email: 'parent@school.com',
-          role: 'Parent',
-          isApproved: false,
-          phoneNumber: '+1234567892',
-          createdAt: '2024-01-20T09:15:00',
-        },
-      ]);
+      console.error('Error fetching pending users:', error);
+      setPendingUsers([]);
     }
   };
 
@@ -214,12 +149,8 @@ const Users: React.FC = () => {
         setClassSections(response.data.data);
       }
     } catch (error) {
-      // Mock data
-      setClassSections([
-        { id: 1, class: 1, section: 'A' },
-        { id: 2, class: 1, section: 'B' },
-        { id: 3, class: 2, section: 'A' },
-      ]);
+      console.error('Error fetching class sections:', error);
+      setClassSections([]);
     }
   };
 
@@ -233,8 +164,7 @@ const Users: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       
-      fetchUsers();
-      fetchPendingUsers();
+      fetchAllData();
       setApprovalDialogOpen(false);
     } catch (error) {
       console.error('Error approving user:', error);
@@ -251,7 +181,7 @@ const Users: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       
-      fetchPendingStudents();
+      fetchAllData();
       setStudentApprovalDialogOpen(false);
     } catch (error) {
       console.error('Error approving student:', error);
@@ -269,7 +199,7 @@ const Users: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       
-      fetchUsers();
+      fetchAllData();
       setClassAssignDialogOpen(false);
       setSelectedClassSection('');
     } catch (error) {

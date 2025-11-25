@@ -56,5 +56,25 @@ namespace SchoolFeeManagementAPI.Repositories
                               .OrderByDescending(bsr => bsr.RequestDate)
                               .FirstOrDefaultAsync();
         }
+
+        public async Task<IEnumerable<BusServiceRequest>> GetByStaffClassAsync(int staffUserId)
+        {
+            return await _dbSet.Include(bsr => bsr.Student)
+                              .ThenInclude(s => s.ClassSection)
+                              .Include(bsr => bsr.ProcessedByUser)
+                              .Where(bsr => bsr.Student.ClassSection.Staff.Any(u => u.Id == staffUserId))
+                              .OrderByDescending(bsr => bsr.RequestDate)
+                              .ToListAsync();
+        }
+
+        public async Task<IEnumerable<BusServiceRequest>> GetByParentUserIdAsync(int parentUserId)
+        {
+            return await _dbSet.Include(bsr => bsr.Student)
+                              .ThenInclude(s => s.ClassSection)
+                              .Include(bsr => bsr.ProcessedByUser)
+                              .Where(bsr => bsr.Student.ParentUserId == parentUserId)
+                              .OrderByDescending(bsr => bsr.RequestDate)
+                              .ToListAsync();
+        }
     }
 }

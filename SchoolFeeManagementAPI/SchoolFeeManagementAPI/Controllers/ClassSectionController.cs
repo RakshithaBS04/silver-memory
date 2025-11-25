@@ -89,5 +89,12 @@ namespace SchoolFeeManagementAPI.Controllers
             var result = await _classSectionService.UpdateStudentCountAsync(id);
             return result.Success ? Ok(result) : BadRequest(result);
         }
+
+        [HttpGet("main-class-section")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetMainClassSectionData()
+        {
+            var result = await _classSectionService.GetMainClassSectionDataAsync();
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
     }
 }

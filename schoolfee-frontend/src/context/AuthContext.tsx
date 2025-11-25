@@ -48,6 +48,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       if (error.response?.status === 429) {
         throw new Error('Too many login attempts. Please try again later.');
       }
+      // Extract error message from API response
+      if (error.response?.data?.message) {
+        throw new Error(error.response.data.message);
+      }
       throw error;
     }
   };

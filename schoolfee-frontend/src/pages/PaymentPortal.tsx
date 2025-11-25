@@ -18,6 +18,7 @@ import {
 import {
   CreditCard,
   AccountBalance,
+  Download,
 } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
 import { paymentService } from '../services/paymentService';
@@ -31,6 +32,7 @@ const PaymentPortal: React.FC = () => {
   const [paymentDialog, setPaymentDialog] = useState(false);
   const [selectedItems, setSelectedItems] = useState<PaymentItem[]>([]);
   const [processing, setProcessing] = useState(false);
+  const [paymentHistory, setPaymentHistory] = useState<any[]>([]);
   const { user } = useAuth();
 
   useEffect(() => {
@@ -39,23 +41,83 @@ const PaymentPortal: React.FC = () => {
     }
   }, [user]);
 
+  const fetchPaymentHistory = async (studentId: number) => {
+    try {
+      const response = await api.get(`/Payment/history/${studentId}`);
+      if (response.data?.success) {
+        setPaymentHistory(response.data.data.payments || []);
+      }
+    } catch (error) {
+      console.error('Error fetching payment history:', error);
+      setPaymentHistory([]);
+    }
+  };
+
+  const handleDownloadReceipt = async (paymentId: number) => {
+    try {
+      const response = await api.get(`/Payment/receipt/${paymentId}`, {
+        responseType: 'blob'
+      });
+      
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `receipt-${paymentId}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Error downloading receipt:', error);
+    }
+  };
+
   const fetchFeeOptions = async () => {
     try {
-      const studentsRes = await api.get('/Student/by-parent');
-      
-      if (!studentsRes.data?.success || !studentsRes.data.data.length) {
-        setFeeOptions(null);
-        setLoading(false);
-        return;
-      }
-      
-      const student = studentsRes.data.data[0];
-      const response = await paymentService.getFeeOptions(student.id);
+      // Use consolidated payment portal endpoint
+      const response = await api.get('/Payment/payment-portal');
       
       if (response.data?.success) {
-        setFeeOptions(response.data.data);
+        const data = response.data.data;
+
+        
+        if (data.students?.length > 0 && data.feeOptions) {
+          setFeeOptions(data.feeOptions);
+          // Fetch payment history
+          fetchPaymentHistory(data.students[0].id);
+        } else if (data.students?.length > 0) {
+          // If we have students but no fee options, try individual call
+          const student = data.students[0];
+          const feeResponse = await paymentService.getFeeOptions(student.id);
+          
+          if (feeResponse.data?.success) {
+            setFeeOptions(feeResponse.data.data);
+            fetchPaymentHistory(student.id);
+          } else {
+            setFeeOptions(null);
+          }
+        } else {
+          setFeeOptions(null);
+        }
       } else {
-        setFeeOptions(null);
+        // Fallback to individual API calls
+        const studentsRes = await api.get('/Student/by-parent');
+        
+        if (!studentsRes.data?.success || !studentsRes.data.data.length) {
+          setFeeOptions(null);
+          setLoading(false);
+          return;
+        }
+        
+        const student = studentsRes.data.data[0];
+        const feeResponse = await paymentService.getFeeOptions(student.id);
+        
+        if (feeResponse.data?.success) {
+          setFeeOptions(feeResponse.data.data);
+          fetchPaymentHistory(student.id);
+        } else {
+          setFeeOptions(null);
+        }
       }
     } catch (error) {
       console.error('Fee options fetch error:', error);
@@ -132,6 +194,14 @@ const PaymentPortal: React.FC = () => {
         setSelectedItems([]);
         await fetchFeeOptions();
         
+        // Refresh payment history
+        if (feeOptions?.studentId) {
+          await fetchPaymentHistory(feeOptions.studentId);
+        }
+        
+        // Notify other components (like admin payment list) to refresh
+        window.dispatchEvent(new CustomEvent('paymentComplete'));
+        
       } else {
         throw new Error(response.data?.message || 'Payment processing failed');
       }
@@ -160,8 +230,13 @@ const PaymentPortal: React.FC = () => {
     return (
       <Box>
         <Alert severity="warning">
-          No student record found for your account. Please contact the school administration to link your account with a student record.
+          No student record found for your account or no pending fees available. Please contact the school administration if you believe this is an error.
         </Alert>
+        <Box sx={{ mt: 2, p: 2, bgcolor: 'grey.100', borderRadius: 1 }}>
+          <Typography variant="body2" color="textSecondary">
+            Debug: Check browser console for API response details
+          </Typography>
+        </Box>
       </Box>
     );
   }
@@ -227,7 +302,7 @@ const PaymentPortal: React.FC = () => {
         <CardContent>
           <Typography variant="h6" gutterBottom>Select Fees to Pay</Typography>
           
-          {feeOptions.availableFees.map((fee) => (
+          {feeOptions.availableFees.filter(fee => fee.pendingMonths.length > 0 || fee.allowsFullPayment).map((fee) => (
             <Box key={fee.feeType} sx={{ mb: 3, p: 2, border: '1px solid #e0e0e0', borderRadius: 2 }}>
               <Typography variant="h6" gutterBottom>{fee.feeTypeName}</Typography>
               
@@ -398,6 +473,54 @@ const PaymentPortal: React.FC = () => {
           )}
         </CardContent>
       </Card>
+
+      {/* Payment History */}
+      {paymentHistory.length > 0 && (
+        <Card sx={{ mb: 3 }}>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>Payment History</Typography>
+            <Grid container spacing={2}>
+              {paymentHistory.filter(payment => payment.status === 'Paid' || payment.status === 2).map((payment, index) => (
+                <Grid item xs={12} sm={6} md={4} key={index}>
+                  <Card variant="outlined" sx={{ p: 2 }}>
+                    <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={1}>
+                      <Box flex={1}>
+                        <Typography variant="subtitle2" fontWeight="bold">
+                          {payment.feeTypeName}
+                        </Typography>
+                        <Typography variant="body2" color="textSecondary">
+                          {payment.monthYearDisplay || 'Full Year'}
+                        </Typography>
+                      </Box>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<Download />}
+                        onClick={() => handleDownloadReceipt(payment.id)}
+                        sx={{ minWidth: 'auto', px: 1 }}
+                      >
+                        Receipt
+                      </Button>
+                    </Box>
+                    <Typography variant="h6" color="success.main">
+                      ₹{payment.amountPaid?.toLocaleString() || payment.totalAmount?.toLocaleString()}
+                    </Typography>
+                    <Typography variant="caption" color="textSecondary" display="block">
+                      Paid on: {new Date(payment.paidDate || payment.createdAt).toLocaleDateString()}
+                    </Typography>
+                    <Box sx={{ mt: 1 }}>
+                      <Chip label="Paid" color="success" size="small" />
+                      {payment.paymentMethodName && (
+                        <Chip label={payment.paymentMethodName} size="small" sx={{ ml: 1 }} />
+                      )}
+                    </Box>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+          </CardContent>
+        </Card>
+      )}
       
       {/* Payment Dialog */}
       <Dialog open={paymentDialog} onClose={() => setPaymentDialog(false)} maxWidth="sm" fullWidth>

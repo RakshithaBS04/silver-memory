@@ -25,99 +25,42 @@ const Payments: React.FC = () => {
     totalPayments: 0,
   });
   const { user } = useAuth();
+  const [dataLoaded, setDataLoaded] = useState(false);
 
-
-
-  useEffect(() => {
-    if (user?.role === 'Admin' || user?.role === 'Staff') {
-      fetchStudents();
-    }
-  }, [user]);
-
-  useEffect(() => {
-    if (students.length > 0 || user?.role === 'Admin') {
-      fetchPayments();
-      fetchStatistics();
-    }
-  }, [students, user]);
-
-  const fetchPayments = async (search?: string) => {
+  const initializeData = async () => {
+    if (!user || dataLoaded) return;
+    
+    setLoading(true);
     try {
-      const response = await api.get('/Payment');
-      if (response.data?.success) {
-        let paymentsData = response.data.data;
-        
-        console.log('All payments:', paymentsData);
-        console.log('Students for filtering:', students);
-        
-        // Filter payments for staff users - only show payments for their assigned students
-        if (user?.role === 'Staff') {
-          const studentIds = students.map(student => student.id);
-          console.log('Student IDs to match:', studentIds);
-          
-          paymentsData = paymentsData.filter((payment: any) => {
-            console.log('Payment studentId:', payment.studentId, 'Type:', typeof payment.studentId);
-            return studentIds.includes(payment.studentId);
-          });
-          
-          console.log('Filtered payments for staff students:', paymentsData);
-        }
-        
-        setPayments(paymentsData);
-      } else {
-        console.error('Failed to fetch payments:', response.data?.message);
-        setPayments([]);
-      }
+      await fetchStudents();
+      setDataLoaded(true);
     } catch (error) {
-      console.error('Payments fetch error:', error);
-      setPayments([]);
+      console.error('Error initializing data:', error);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  const fetchStatistics = async () => {
-    try {
-      const response = await api.get('/Payment/statistics');
-      if (response.data?.success) {
-        let stats = response.data.data;
-        
-        // For staff users, calculate statistics from filtered payments
-        if (user?.role === 'Staff') {
-          const staffPayments = payments.filter((payment: any) => 
-            students.some(student => student.id === payment.studentId)
-          );
-          
-          stats = {
-            totalRevenue: staffPayments.filter(p => p.status === 'Paid' || p.status === 2)
-              .reduce((sum, p) => sum + p.totalAmount, 0),
-            pendingAmount: staffPayments.filter(p => p.status === 'Pending' || p.status === 1)
-              .reduce((sum, p) => sum + p.totalAmount, 0),
-            overdueAmount: staffPayments.filter(p => p.status === 'Overdue' || p.status === 3)
-              .reduce((sum, p) => sum + p.totalAmount, 0),
-            totalPayments: staffPayments.length,
-          };
-        }
-        
-        setStatistics(stats);
-      } else {
-        console.error('Failed to fetch statistics:', response.data?.message);
-        setStatistics({
-          totalRevenue: 0,
-          pendingAmount: 0,
-          overdueAmount: 0,
-          totalPayments: 0,
-        });
-      }
-    } catch (error) {
-      console.error('Statistics fetch error:', error);
-      setStatistics({
-        totalRevenue: 0,
-        pendingAmount: 0,
-        overdueAmount: 0,
-        totalPayments: 0,
-      });
-    }
-  };
+  useEffect(() => {
+    initializeData();
+  }, [user?.id]);
+
+  useEffect(() => {
+    // Listen for payment completion events
+    const handlePaymentComplete = async () => {
+      setLoading(true);
+      await fetchStudents();
+      setLoading(false);
+    };
+    
+    window.addEventListener('paymentComplete', handlePaymentComplete);
+    
+    return () => {
+      window.removeEventListener('paymentComplete', handlePaymentComplete);
+    };
+  }, []);
+
+
 
   const handleDownloadReceipt = async (paymentId: number) => {
     try {
@@ -146,7 +89,7 @@ const Payments: React.FC = () => {
     try {
       await paymentService.generateReceipt(paymentId);
       toast.success('Receipt generated and sent to parent email');
-      fetchPayments();
+      fetchConsolidatedPaymentData();
     } catch (error) {
       console.error('Error generating receipt:', error);
       toast.info('Receipt generated (demo)');
@@ -167,29 +110,45 @@ const Payments: React.FC = () => {
 
   const fetchStudents = async () => {
     try {
-      const response = await api.get('/Student');
+      const response = await api.get('/Payment/payment-management');
+      
       if (response.data?.success) {
-        let studentsData = response.data.data;
+        const data = response.data.data;
         
-        console.log('All students:', studentsData);
-        console.log('Current user:', user);
+        // Set students and payments from consolidated response
+        setStudents(data.students || []);
+        setPayments(data.payments || []);
         
-        // Filter students for staff users - only show students from their assigned class section
-        if (user?.role === 'Staff' && user.classSectionId) {
-          studentsData = studentsData.filter((student: any) => {
-            return student.classSectionId === user.classSectionId;
-          });
-          console.log('Filtered students for staff class section:', studentsData);
-        }
+        // Calculate statistics from fresh data
+        const paymentsData = data.payments || [];
+        const currentDate = new Date();
+        const stats = {
+          totalRevenue: paymentsData.filter(p => p.status === 'Paid' || p.status === 2)
+            .reduce((sum, p) => sum + (p.amountPaid || p.totalAmount || 0), 0),
+          pendingAmount: paymentsData.filter(p => p.status === 'Pending' || p.status === 1)
+            .reduce((sum, p) => sum + (p.balance || p.totalAmount || 0), 0),
+          overdueAmount: paymentsData.filter(p => 
+            (p.status === 'Pending' || p.status === 1) && 
+            new Date(p.dueDate) < currentDate
+          ).reduce((sum, p) => sum + (p.balance || p.totalAmount || 0), 0),
+          totalPayments: paymentsData.length,
+        };
         
-        setStudents(studentsData);
+        setStatistics(stats);
       } else {
-        console.error('Failed to fetch students:', response.data?.message);
-        setStudents([]);
+        // Fallback to individual API calls
+        const [studentsRes, paymentsRes] = await Promise.all([
+          api.get('/Student'),
+          api.get('/Payment')
+        ]);
+        
+        setStudents(studentsRes.data?.data || []);
+        setPayments(paymentsRes.data?.data || []);
       }
     } catch (error) {
-      console.error('Error fetching students:', error);
+      console.error('Error fetching data:', error);
       setStudents([]);
+      setPayments([]);
     }
   };
 
@@ -197,7 +156,6 @@ const Payments: React.FC = () => {
 
   const handleRecordManualPayment = async (payment: ManualPayment) => {
     try {
-      // Convert to FormData as expected by backend
       const formData = new FormData();
       formData.append('StudentId', Number(payment.studentId).toString());
       formData.append('FeeType', payment.feeType);
@@ -220,10 +178,14 @@ const Payments: React.FC = () => {
       
       if (response.data?.success) {
         toast.success('Payment recorded successfully!');
-        fetchPayments();
-        fetchStatistics();
+        setManualPaymentDialogOpen(false);
         
-        // Trigger dashboard refresh for parent
+        // Force refresh payment data
+        setLoading(true);
+        await fetchStudents();
+        setLoading(false);
+        
+        // Trigger dashboard refresh
         window.dispatchEvent(new CustomEvent('paymentComplete'));
       } else {
         toast.error(response.data?.message || 'Failed to record payment');
@@ -308,11 +270,11 @@ const Payments: React.FC = () => {
       headerName: 'Fine',
       width: 140,
       renderCell: (params) => {
-        const { dueDate, status } = params.row;
+        const { dueDate, status, feeTypeName } = params.row;
         const isPaid = status === 'Paid' || status === 2;
         
-        // No fine for paid fees
-        if (isPaid) {
+        // No fine for paid fees or non-tuition fees
+        if (isPaid || feeTypeName !== 'Tuition Fee') {
           return <Typography color="textSecondary">-</Typography>;
         }
         
@@ -329,7 +291,7 @@ const Payments: React.FC = () => {
         
         if (currentDate > fifteenthOfMonth) {
           daysDiff = Math.floor((currentDate.getTime() - fifteenthOfMonth.getTime()) / (1000 * 60 * 60 * 24));
-          fineAmount = daysDiff * 50; // ₹50 per day after 15th
+          fineAmount = daysDiff * 50; // ₹50 per day after 15th - ONLY for tuition fees
         }
         
         if (fineAmount === 0) {
@@ -376,14 +338,14 @@ const Payments: React.FC = () => {
     {
       field: 'actions',
       headerName: 'Actions',
-      width: 200,
+      width: 150,
       renderCell: (params) => {
-        const { status, hasReceipt, id } = params.row;
+        const { status, id } = params.row;
         const isPaid = status === 'Paid' || status === 2;
         
         return (
           <Box display="flex" gap={1}>
-            {isPaid && hasReceipt && (
+            {isPaid && (
               <IconButton 
                 size="small" 
                 color="primary"
@@ -391,16 +353,6 @@ const Payments: React.FC = () => {
                 title="Download Receipt"
               >
                 <Download />
-              </IconButton>
-            )}
-            {isPaid && !hasReceipt && (user?.role === 'Admin' || user?.role === 'Staff') && (
-              <IconButton 
-                size="small" 
-                color="secondary"
-                onClick={() => handleGenerateReceipt(id)}
-                title="Generate Receipt"
-              >
-                <Receipt />
               </IconButton>
             )}
           </Box>
@@ -411,23 +363,24 @@ const Payments: React.FC = () => {
     },
   ];
 
-  // Use debounced search
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (searchTerm) {
-        fetchPayments(searchTerm);
-      } else {
-        fetchPayments();
-      }
-    }, 500);
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const filteredPayments = payments;
+  // Client-side filtering instead of API calls
+  const filteredPayments = payments.filter(payment => {
+    if (!searchTerm) return true;
+    const searchLower = searchTerm.toLowerCase();
+    return (
+      payment.studentName?.toLowerCase().includes(searchLower) ||
+      payment.studentIdDisplay?.toLowerCase().includes(searchLower) ||
+      payment.className?.toLowerCase().includes(searchLower) ||
+      payment.feeTypeName?.toLowerCase().includes(searchLower)
+    );
+  });
 
   const paidPayments = filteredPayments.filter(p => p.status === 'Paid' || p.status === 2);
   const pendingPayments = filteredPayments.filter(p => p.status === 'Pending' || p.status === 1);
-  const overduePayments = filteredPayments.filter(p => p.status === 'Overdue' || p.status === 3);
+  const overduePayments = filteredPayments.filter(p => 
+    (p.status === 'Pending' || p.status === 1) && 
+    new Date(p.dueDate) < new Date()
+  );
 
   const getTabData = () => {
     switch (selectedTab) {

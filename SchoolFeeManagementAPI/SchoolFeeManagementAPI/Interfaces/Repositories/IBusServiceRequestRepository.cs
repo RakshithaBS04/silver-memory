@@ -8,5 +8,7 @@ namespace SchoolFeeManagementAPI.Interfaces.Repositories
         Task<IEnumerable<BusServiceRequest>> GetByStatusAsync(BusServiceRequestStatus status);
         Task<IEnumerable<BusServiceRequest>> GetPendingRequestsAsync();
         Task<BusServiceRequest?> GetLatestRequestByStudentAsync(int studentId);
+        Task<IEnumerable<BusServiceRequest>> GetByStaffClassAsync(int staffUserId);
+        Task<IEnumerable<BusServiceRequest>> GetByParentUserIdAsync(int parentUserId);
     }
 }

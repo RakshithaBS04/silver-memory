@@ -1,6 +1,7 @@
 using AutoMapper;
 using SchoolFeeManagementAPI.DTOs.Payment;
 using SchoolFeeManagementAPI.DTOs.Common;
+using SchoolFeeManagementAPI.DTOs.Student;
 using SchoolFeeManagementAPI.Interfaces.Repositories;
 using SchoolFeeManagementAPI.Interfaces.Services;
 using SchoolFeeManagementAPI.Models;
@@ -38,245 +39,15 @@ namespace SchoolFeeManagementAPI.Services
             _mapper = mapper;
         }
 
-        public async Task<ApiResponseDto<string>> CreatePaymentAsync(CreatePaymentDto request)
-        {
-            var student = await _studentRepository.GetByIdAsync(request.StudentId);
-            if (student == null)
-                return ApiResponseDto<string>.ErrorResponse("Student not found");
-
-            var feeStructure = await _feeStructureRepository.GetByClassSectionIdAsync(student.ClassSectionId);
-            if (feeStructure == null)
-                return ApiResponseDto<string>.ErrorResponse("Fee structure not found");
-
-            // Calculate total annual fee
-            var totalAnnualFee = feeStructure.TuitionFee + feeStructure.LibraryFee + 
-                (student.UsesBusService && student.DistanceFromSchool.HasValue 
-                    ? await _feeStructureRepository.GetBusFeeByDistanceAsync(student.ClassSectionId, student.DistanceFromSchool.Value)
-                    : 0);
-
-            var payments = new List<Payment>();
-
-            if (request.IsFullPayment)
-            {
-                // Create single full payment with 5% discount
-                var discountedAmount = Math.Round(totalAnnualFee * 0.95m, 2);
-                var dueDate = new DateTime(DateTime.UtcNow.Month >= 6 ? DateTime.UtcNow.Year : DateTime.UtcNow.Year - 1, 6, 15);
-                
-                var payment = new Payment
-                {
-                    StudentId = request.StudentId,
-                    TuitionFee = feeStructure.TuitionFee,
-                    LibraryFee = feeStructure.LibraryFee,
-                    BusFee = student.UsesBusService && student.DistanceFromSchool.HasValue 
-                        ? await _feeStructureRepository.GetBusFeeByDistanceAsync(student.ClassSectionId, student.DistanceFromSchool.Value)
-                        : 0,
-                    TotalAmount = discountedAmount,
-                    Balance = discountedAmount,
-                    DueDate = dueDate,
-                    Notes = $"Full annual payment with 5% discount - {request.Notes}",
-                    Status = PaymentStatus.Pending
-                };
-                
-                await _paymentRepository.AddAsync(payment);
-                return ApiResponseDto<string>.SuccessResponse("", $"Full annual payment created with 5% discount. Amount: ₹{discountedAmount} (Original: ₹{totalAnnualFee})");
-            }
-            else
-            {
-                // Split into 10 monthly payments (June to March)
-                var monthlyAmount = Math.Round(totalAnnualFee / 10, 2);
-                var startDate = new DateTime(DateTime.UtcNow.Month >= 6 ? DateTime.UtcNow.Year : DateTime.UtcNow.Year - 1, 6, 15);
-                
-                for (int i = 0; i < 10; i++)
-                {
-                    var dueDate = startDate.AddMonths(i);
-                    if (dueDate.Month == 4) dueDate = dueDate.AddMonths(2); 
-
-                    var payment = new Payment
-                    {
-                        StudentId = request.StudentId,
-                        TuitionFee = Math.Round(feeStructure.TuitionFee / 10, 2),
-                        LibraryFee = Math.Round(feeStructure.LibraryFee / 10, 2),
-                        BusFee = student.UsesBusService && student.DistanceFromSchool.HasValue 
-                            ? Math.Round((await _feeStructureRepository.GetBusFeeByDistanceAsync(student.ClassSectionId, student.DistanceFromSchool.Value)) / 10, 2)
-                            : 0,
-                        TotalAmount = monthlyAmount,
-                        Balance = monthlyAmount,
-                        DueDate = dueDate,
-                        Notes = $"Monthly payment {i + 1}/10 - {request.Notes}",
-                        Status = PaymentStatus.Pending
-                    };
-                    
-                    payments.Add(payment);
-                }
-
-                foreach (var payment in payments)
-                {
-                    await _paymentRepository.AddAsync(payment);
-                }
-
-                return ApiResponseDto<string>.SuccessResponse("", $"10 monthly payments created successfully. Due on 15th of each month from June to March.");
-            }
-        }
-
-        public async Task<ApiResponseDto<string>> ProcessPaymentAsync(ProcessPaymentDto request)
-        {
-            var payment = await _paymentRepository.GetByIdAsync(request.PaymentId);
-            if (payment == null)
-                return ApiResponseDto<string>.ErrorResponse("Payment not found");
-
-            // Calculate late fee if payment is after 15th of the month
-            var currentDate = DateTime.Now.Date;
-            if (currentDate > payment.DueDate.Date && payment.Status == PaymentStatus.Pending)
-            {
-                payment.LateDays = (currentDate - payment.DueDate.Date).Days;
-                payment.LateFee = payment.LateDays * 50; 
-                payment.TotalAmount += payment.LateFee;
-            }
-
-            payment.AmountPaid += request.AmountPaid;
-            payment.Balance = payment.TotalAmount - payment.AmountPaid;
-            payment.PaymentMethod = request.PaymentMethod;
-            payment.TransactionId = request.TransactionId;
-            payment.PaidDate = DateTime.Now;
-            payment.UpdatedAt = DateTime.Now;
-            payment.Notes = request.Notes;
-
-            if (payment.Balance <= 0)
-            {
-                payment.Status = PaymentStatus.Paid;
-                payment.Balance = 0;
-            }
-            else if (currentDate > payment.DueDate.Date)
-            {
-                payment.Status = PaymentStatus.Overdue;
-            }
-
-            await _paymentRepository.UpdateAsync(payment);
-
-            // Generate receipt and send confirmation
-            if (payment.Status == PaymentStatus.Paid)
-            {
-                var receiptBytes = await _pdfService.GeneratePaymentReceiptAsync(payment);
-                var receiptPath = await _pdfService.SaveReceiptAsync(receiptBytes, $"Receipt_{payment.Id}_{DateTime.UtcNow:yyyyMMdd}.pdf");
-                
-                payment.ReceiptPath = receiptPath;
-                await _paymentRepository.UpdateAsync(payment);
-
-                var studentWithData = await _studentRepository.GetByIdAsync(payment.StudentId);
-                
-                // Send payment confirmation via email and SMS
-                var subject = "Payment Confirmation - School Fee Management";
-                var emailMessage = $"Dear Parent, payment of ₹{payment.AmountPaid} for {studentWithData.FirstName} {studentWithData.LastName} (ID: {studentWithData.StudentId}) has been successfully processed. Receipt is attached.";
-                var smsMessage = $"Payment of ₹{payment.AmountPaid} received for {studentWithData.FirstName} {studentWithData.LastName}. Receipt will be emailed. Thank you!";
-              
-                await _smsService.SendSmsAsync(studentWithData.ParentContact, smsMessage);
-                
-                if (!string.IsNullOrEmpty(studentWithData.ParentEmail))
-                {
-                    await _emailService.SendEmailAsync(studentWithData.ParentEmail, subject, emailMessage);
-                }
-           
-                if (studentWithData.ParentUserId.HasValue)
-                {
-                    var parentUser = await _userRepository.GetByIdAsync(studentWithData.ParentUserId.Value);
-                    if (parentUser != null && !string.IsNullOrEmpty(parentUser.Email))
-                    {
-                        await _emailService.SendEmailAsync(parentUser.Email, subject, emailMessage);
-                    }
-                }
-
-                await _notificationService.SendPaymentConfirmationAsync(payment.Id);
-            }
-
-            return ApiResponseDto<string>.SuccessResponse("", "Payment processed successfully");
-        }
-
-        public async Task<ApiResponseDto<IEnumerable<PaymentDto>>> GetPaymentsAsync()
-        {
-            var payments = await _paymentRepository.GetAllAsync();
-            var paymentDtos = _mapper.Map<List<PaymentDto>>(payments);
-            return ApiResponseDto<IEnumerable<PaymentDto>>.SuccessResponse(paymentDtos);
-        }
-
-        public async Task<ApiResponseDto<IEnumerable<PaymentDto>>> GetPaymentsByStudentAsync(int studentId)
-        {
-            var payments = await _paymentRepository.GetByStudentIdAsync(studentId);
-            var paymentDtos = _mapper.Map<List<PaymentDto>>(payments);
-            return ApiResponseDto<IEnumerable<PaymentDto>>.SuccessResponse(paymentDtos);
-        }
-
-        public async Task<ApiResponseDto<PaymentSummaryDto>> GetPaymentSummaryAsync(int studentId)
-        {
-            var payments = await _paymentRepository.GetByStudentIdAsync(studentId);
-            var student = await _studentRepository.GetByIdAsync(studentId);
-
-            if (student == null)
-                return ApiResponseDto<PaymentSummaryDto>.ErrorResponse("Student not found");
-
-            var paidPayments = payments.Where(p => p.PaidDate.HasValue);
-            var pendingPayments = payments.Where(p => p.Status == PaymentStatus.Pending);
-
-            var summary = new PaymentSummaryDto
-            {
-                StudentId = studentId,
-                StudentName = $"{student.FirstName} {student.LastName}",
-                StudentId_Display = student.StudentId,
-                TotalFeeAmount = payments.Sum(p => p.TotalAmount),
-                TotalAmountPaid = payments.Sum(p => p.AmountPaid),
-                TotalBalance = payments.Sum(p => p.Balance),
-                PendingPayments = payments.Count(p => p.Status == PaymentStatus.Pending),
-                OverduePayments = payments.Count(p => p.Status == PaymentStatus.Pending && p.DueDate < DateTime.Now),
-                LastPaymentDate = paidPayments.Any() ? paidPayments.Max(p => p.PaidDate) : null,
-                NextDueDate = pendingPayments.Any() ? pendingPayments.Min(p => p.DueDate) : null
-            };
-
-            return ApiResponseDto<PaymentSummaryDto>.SuccessResponse(summary);
-        }
-
-        public async Task<ApiResponseDto<FeeBreakdownDto>> GetFeeBreakdownAsync(int studentId)
-        {
-            var student = await _studentRepository.GetByIdAsync(studentId);
-            if (student == null)
-                return ApiResponseDto<FeeBreakdownDto>.ErrorResponse("Student not found");
-
-            var feeStructure = await _feeStructureRepository.GetByClassSectionIdAsync(student.ClassSectionId);
-            if (feeStructure == null)
-                return ApiResponseDto<FeeBreakdownDto>.ErrorResponse("Fee structure not found");
-
-            var busFee = student.UsesBusService && student.DistanceFromSchool.HasValue
-                ? await _feeStructureRepository.GetBusFeeByDistanceAsync(student.ClassSectionId, student.DistanceFromSchool.Value)
-                : 0;
-
-            var breakdown = new FeeBreakdownDto
-            {
-                TuitionFee = feeStructure.TuitionFee,
-                LibraryFee = feeStructure.LibraryFee,
-                BusFee = busFee,
-                TotalFee = feeStructure.TuitionFee + feeStructure.LibraryFee + busFee,
-                BusFeeCategory = student.DistanceFromSchool switch
-                {
-                    < 5 => "Under 5km",
-                    >= 5 and <= 10 => "5-10km",
-                    > 10 and <= 20 => "10-20km",
-                    > 20 => "Above 20km",
-                    _ => "No Bus Service"
-                }
-            };
-
-            return ApiResponseDto<FeeBreakdownDto>.SuccessResponse(breakdown);
-        }
 
 
 
-        public async Task<ApiResponseDto<byte[]>> GenerateReceiptAsync(int paymentId)
-        {
-            var payment = await _paymentRepository.GetByIdAsync(paymentId);
-            if (payment == null)
-                return ApiResponseDto<byte[]>.ErrorResponse("Payment not found");
 
-            var receiptBytes = await _pdfService.GeneratePaymentReceiptAsync(payment);
-            return ApiResponseDto<byte[]>.SuccessResponse(receiptBytes);
-        }
+
+
+
+
+
 
         public async Task<ApiResponseDto<string>> SendPaymentRemindersAsync()
         {
@@ -314,16 +85,16 @@ namespace SchoolFeeManagementAPI.Services
                 (3, academicYear + 1, "March")
             };
 
-            // Tuition Fee
+            // Tuition Fee (with fines)
             var tuitionPendingMonths = new List<PendingMonthDto>();
             foreach (var month in academicMonths)
             {
                 var isPaid = existingPayments.Any(p => p.PaymentMonth == month.Month && p.PaymentYear == month.Year && 
-                    p.FeeType == "Tuition" && p.Status == PaymentStatus.Paid);
+                    p.FeeType == "Tuition Fee" && p.Status == PaymentStatus.Paid);
                 if (!isPaid)
                 {
                     var dueDate = new DateTime(month.Year, month.Month, 15);
-                    var fineAmount = currentDate > dueDate ? (currentDate - dueDate).Days * 50 : 0;
+                    var fineAmount = currentDate > dueDate ? (currentDate - dueDate).Days * 50 : 0; // Fine only for tuition
                     tuitionPendingMonths.Add(new PendingMonthDto
                     {
                         Month = month.Month,
@@ -349,12 +120,12 @@ namespace SchoolFeeManagementAPI.Services
                 PendingMonths = tuitionPendingMonths
             });
 
-            // Library Fee (no fines applied)
+            // Library Fee (no fines applied, but has due dates)
             var libraryPendingMonths = new List<PendingMonthDto>();
             foreach (var month in academicMonths)
             {
                 var isPaid = existingPayments.Any(p => p.PaymentMonth == month.Month && p.PaymentYear == month.Year && 
-                    p.FeeType == "Library" && p.Status == PaymentStatus.Paid);
+                    p.FeeType == "Library Fee" && p.Status == PaymentStatus.Paid);
                 if (!isPaid)
                 {
                     var dueDate = new DateTime(month.Year, month.Month, 15);
@@ -364,10 +135,10 @@ namespace SchoolFeeManagementAPI.Services
                         Year = month.Year,
                         MonthName = month.MonthName,
                         Amount = feeStructure.LibraryFee / 10,
-                        FineAmount = 0,
+                        FineAmount = 0, // No fines for library fees
                         TotalAmount = feeStructure.LibraryFee / 10,
-                        DueDate = dueDate,
-                        IsOverdue = false
+                        DueDate = dueDate, // Due date maintained
+                        IsOverdue = currentDate > dueDate // Track overdue status but no fine
                     });
                 }
             }
@@ -387,7 +158,7 @@ namespace SchoolFeeManagementAPI.Services
             if (student.UsesBusService)
             {
                 var busFee = await CalculateBusFeeAsync(student);
-                var busPaid = existingPayments.Any(p => p.FeeType == "Bus" && p.Status == PaymentStatus.Paid);
+                var busPaid = existingPayments.Any(p => p.FeeType == "Bus Fee" && p.Status == PaymentStatus.Paid);
                 
                 if (!busPaid && busFee > 0)
                 {
@@ -432,22 +203,7 @@ namespace SchoolFeeManagementAPI.Services
 
             return ApiResponseDto<FeeSelectionDto>.SuccessResponse(feeSelection);
         }
-
-        private async Task<decimal> CalculateBusFeeForStudent(Student student)
-        {
-            if (!student.UsesBusService || !student.DistanceFromSchool.HasValue)
-                return 0;
-
-            var distance = student.DistanceFromSchool.Value;
-            return distance switch
-            {
-                < 5 => 8000,
-                <= 10 => 15000,
-                <= 20 => 20000,
-                _ => 30000
-            };
-        }
-
+ 
         private async Task<decimal> CalculateBusFeeAsync(Student student)
         {
             if (!student.UsesBusService || !student.DistanceFromSchool.HasValue)
@@ -588,8 +344,7 @@ Sri Vani School";
                     }
                     
                     var smsMessage = $"Payment successful! Amount: ₹{totalAmount:N0}, Student: {receiptData.StudentName}. Receipt: {receiptNumber}. - Sri Vani School";
-                    var parentContact = !string.IsNullOrEmpty(student.ParentContact) ? student.ParentContact : "+918217000620";
-                    await _smsService.SendSmsAsync(parentContact, smsMessage);
+                    await _smsService.SendSmsAsync(student.ParentContact ?? "default", smsMessage);
                 });
                 
                 emailSent = true; // Assume success for response
@@ -629,22 +384,24 @@ Sri Vani School";
             {
                 "Tuition Fee" => Math.Round(feeStructure.TuitionFee / 10, 2), // Monthly amount
                 "Library Fee" => Math.Round(feeStructure.LibraryFee / 10, 2), // Monthly amount
-                "Bus Fee" => await CalculateBusFeeForStudent(student),
+                "Bus Fee" => await CalculateBusFeeAsync(student),
                 _ => request.Amount
             };
 
-            // Calculate fine if payment is after 15th (₹50 per day) - only for tuition fees
+            // Calculate fine if payment is after 15th (₹50 per day) - ONLY for tuition fees
             var currentDate = DateTime.Now.Date;
             var paymentMonth = request.PaymentMonth ?? currentDate.Month;
             var paymentYear = request.PaymentYear ?? currentDate.Year;
             var dueDate = new DateTime(paymentYear, paymentMonth, 15);
             var fineAmount = 0m;
             
+            // Apply fine ONLY to Tuition Fee, not Library or Bus fees
             if (currentDate > dueDate && request.FeeType == "Tuition Fee")
             {
                 var lateDays = (currentDate - dueDate).Days;
                 fineAmount = lateDays * 50;
             }
+            // Library Fee and Bus Fee: No fines applied even if overdue
             
             var totalAmount = baseAmount + fineAmount;
 
@@ -747,9 +504,9 @@ Sri Vani School";
                 );
             }
             
-            // Send SMS notification
+            // Send SMS notification (always to verified number for Twilio trial)
             var smsMessage = $"Payment recorded! Amount: ₹{totalAmount:N0}, Student: {receiptData.StudentName}. Receipt emailed. - Sri Vani School";
-            await _smsService.SendSmsAsync("+918217000620", smsMessage);
+            await _smsService.SendSmsAsync(student.ParentContact ?? "default", smsMessage);
 
             var response = new PaymentResponseDto
             {
@@ -809,21 +566,7 @@ Sri Vani School";
 
         public async Task<ApiResponseDto<IEnumerable<PaymentResponseDto>>> GetAllPaymentsAsync(int? studentId, string? status, string? search, int? month, int? year)
         {
-            // Get all students first to ensure we have payment records for everyone
-            var allStudents = await _studentRepository.GetAllAsync();
-            var existingPayments = await _paymentRepository.GetAllAsync();
-            
-            // Create missing payment records for students who don't have any
-            foreach (var student in allStudents.Where(s => s.Status == StudentStatus.Approved))
-            {
-                var hasPayments = existingPayments.Any(p => p.StudentId == student.Id);
-                if (!hasPayments)
-                {
-                    await CreatePaymentsForStudentAsync(student.Id);
-                }
-            }
-            
-            // Refresh payments after creating missing ones
+            // Optimized query - only get payments, not all students
             var payments = await _paymentRepository.GetAllAsync();
             
             // Apply filters
@@ -985,60 +728,6 @@ Sri Vani School";
             return Task.FromResult($"RCP{DateTime.Now:yyyyMMddHHmmss}{new Random().Next(100, 999)}");
         }
 
-
-
-        public async Task UpdateOverduePaymentsAsync()
-        {
-            var currentDate = DateTime.Now.Date;
-            var pendingPayments = await _paymentRepository.GetPendingPaymentsAsync();
-            
-            foreach (var payment in pendingPayments)
-            {
-                if (currentDate > payment.DueDate.Date && payment.FeeType == "Tuition")
-                {
-                    payment.LateDays = (currentDate - payment.DueDate.Date).Days;
-                    payment.LateFee = payment.LateDays * 50;
-                    payment.TotalAmount = payment.TuitionFee + payment.LibraryFee + payment.BusFee + payment.LateFee;
-                    payment.Balance = payment.TotalAmount - payment.AmountPaid;
-                    payment.Status = PaymentStatus.Overdue;
-                    
-                    await _paymentRepository.UpdateAsync(payment);
-                }
-            }
-        }
-
-        public async Task<ApiResponseDto<string>> TestNotificationsAsync()
-        {
-            try
-            {
-                Console.WriteLine("🔄 Testing email and SMS services...");
-                
-                // Test email - use a configurable test email or skip if none provided
-                var testEmail = "test@example.com"; // This should be configurable
-                var emailResult = await _emailService.SendEmailAsync(
-                    testEmail,
-                    "Test Email - Sri Vani School",
-                    "This is a test email to verify email functionality is working."
-                );
-                
-                // Test SMS
-                var smsResult = await _smsService.SendSmsAsync(
-                    "+918217000620",
-                    "Test SMS from Sri Vani School - Email and SMS services are working!"
-                );
-                
-                var message = $"Email: {(emailResult ? "✅ Success" : "❌ Failed")}, SMS: {(smsResult ? "✅ Success" : "❌ Failed")}";
-                Console.WriteLine($"Test results - {message}");
-                
-                return ApiResponseDto<string>.SuccessResponse("", message);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"❌ Test failed: {ex.Message}");
-                return ApiResponseDto<string>.ErrorResponse($"Test failed: {ex.Message}");
-            }
-        }
-
         public async Task<ApiResponseDto<string>> CreatePaymentsForStudentAsync(int studentId)
         {
             var student = await _studentRepository.GetByIdAsync(studentId);
@@ -1050,7 +739,7 @@ Sri Vani School";
                 return ApiResponseDto<string>.ErrorResponse("Fee structure not found");
 
             var busFee = student.UsesBusService && student.DistanceFromSchool.HasValue
-                ? await CalculateBusFeeForStudent(student)
+                ? await CalculateBusFeeAsync(student)
                 : 0;
 
             var monthlyTuition = Math.Round(feeStructure.TuitionFee / 10, 2);
@@ -1131,6 +820,291 @@ Sri Vani School";
             }
 
             return ApiResponseDto<string>.SuccessResponse("", "Payment records created successfully");
+        }
+
+        public async Task<ApiResponseDto<object>> GetMainPaymentDataAsync(int userId, string userRole)
+        {
+            try
+            {
+                // Get all payments based on role
+                IEnumerable<Payment> payments;
+                if (userRole == "Admin")
+                {
+                    payments = await _paymentRepository.GetAllAsync();
+                }
+                else if (userRole == "Staff")
+                {
+                    var staff = await _userRepository.GetByIdAsync(userId);
+                    if (staff?.ClassSectionId == null)
+                    {
+                        payments = new List<Payment>();
+                    }
+                    else
+                    {
+                        var classStudents = await _studentRepository.GetByClassSectionAsync(staff.ClassSectionId.Value);
+                        var studentIds = classStudents.Select(s => s.Id).ToList();
+                        var allPayments = await _paymentRepository.GetAllAsync();
+                        payments = allPayments.Where(p => studentIds.Contains(p.StudentId));
+                    }
+                }
+                else if (userRole == "Parent")
+                {
+                    var parentStudents = await _studentRepository.GetByParentUserIdAsync(userId);
+                    var studentIds = parentStudents.Select(s => s.Id).ToList();
+                    var allPayments = await _paymentRepository.GetAllAsync();
+                    payments = allPayments.Where(p => studentIds.Contains(p.StudentId));
+                }
+                else
+                {
+                    return ApiResponseDto<object>.ErrorResponse("Unauthorized access");
+                }
+
+                // Get students based on role
+                IEnumerable<Student> students;
+                if (userRole == "Admin")
+                {
+                    students = await _studentRepository.GetAllAsync();
+                }
+                else if (userRole == "Staff")
+                {
+                    var staff = await _userRepository.GetByIdAsync(userId);
+                    if (staff?.ClassSectionId == null)
+                    {
+                        students = new List<Student>();
+                    }
+                    else
+                    {
+                        students = await _studentRepository.GetByClassSectionAsync(staff.ClassSectionId.Value);
+                    }
+                }
+                else // Parent
+                {
+                    students = await _studentRepository.GetByParentUserIdAsync(userId);
+                }
+
+                // Calculate real payment statistics from database
+                var totalRevenue = payments.Where(p => p.Status == PaymentStatus.Paid).Sum(p => p.AmountPaid);
+                var pendingAmount = payments.Where(p => p.Status == PaymentStatus.Pending).Sum(p => p.Balance);
+                var overdueAmount = payments.Where(p => p.Status == PaymentStatus.Pending && p.DueDate < DateTime.UtcNow).Sum(p => p.Balance);
+                var pendingPaymentsCount = payments.Count(p => p.Status == PaymentStatus.Pending);
+                var overduePaymentsCount = payments.Count(p => p.Status == PaymentStatus.Pending && p.DueDate < DateTime.UtcNow);
+                var totalPayments = payments.Count();
+
+                var statistics = new
+                {
+                    TotalRevenue = totalRevenue,
+                    PendingAmount = pendingAmount,
+                    OverdueAmount = overdueAmount,
+                    TotalPayments = totalPayments,
+                    PendingPayments = pendingPaymentsCount,
+                    OverduePayments = overduePaymentsCount,
+                    UserRole = userRole,
+                    TotalStudents = students.Count()
+                };
+
+                var consolidatedData = new
+                {
+                    Payments = _mapper.Map<List<PaymentResponseDto>>(payments),
+                    Students = _mapper.Map<List<StudentDto>>(students),
+                    Statistics = statistics
+                };
+
+                return ApiResponseDto<object>.SuccessResponse(consolidatedData);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponseDto<object>.ErrorResponse($"Error loading payment data: {ex.Message}");
+            }
+        }
+
+        public async Task<ApiResponseDto<object>> GetPaymentPortalDataAsync(int userId)
+        {
+            try
+            {
+                // Get parent's students
+                var students = await _studentRepository.GetByParentUserIdAsync(userId);
+                if (!students.Any())
+                {
+                    return ApiResponseDto<object>.ErrorResponse("No students found for this parent");
+                }
+
+                var student = students.First();
+                
+                // Get fee options for the student
+                var feeOptionsResult = await GetFeeOptionsAsync(student.Id);
+                
+                var consolidatedData = new
+                {
+                    Students = _mapper.Map<List<StudentDto>>(students),
+                    FeeOptions = feeOptionsResult.Success ? feeOptionsResult.Data : null
+                };
+                
+                return ApiResponseDto<object>.SuccessResponse(consolidatedData);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponseDto<object>.ErrorResponse($"Error loading payment portal data: {ex.Message}");
+            }
+        }
+
+        public async Task<ApiResponseDto<object>> GetPaymentManagementDataAsync(int userId, string userRole)
+        {
+            try
+            {
+                // Get students based on role
+                IEnumerable<Student> students;
+                if (userRole == "Admin")
+                {
+                    students = await _studentRepository.GetAllAsync();
+                }
+                else if (userRole == "Staff")
+                {
+                    var staff = await _userRepository.GetByIdAsync(userId);
+                    students = staff?.ClassSectionId != null 
+                        ? await _studentRepository.GetByClassSectionAsync(staff.ClassSectionId.Value)
+                        : new List<Student>();
+                }
+                else
+                {
+                    students = await _studentRepository.GetByParentUserIdAsync(userId);
+                }
+
+                // Get payments based on role
+                IEnumerable<Payment> payments;
+                if (userRole == "Admin")
+                {
+                    payments = await _paymentRepository.GetAllAsync();
+                }
+                else if (userRole == "Staff")
+                {
+                    var studentIds = students.Select(s => s.Id).ToList();
+                    var allPayments = await _paymentRepository.GetAllAsync();
+                    payments = allPayments.Where(p => studentIds.Contains(p.StudentId));
+                }
+                else
+                {
+                    var studentIds = students.Select(s => s.Id).ToList();
+                    var allPayments = await _paymentRepository.GetAllAsync();
+                    payments = allPayments.Where(p => studentIds.Contains(p.StudentId));
+                }
+
+                var consolidatedData = new
+                {
+                    Students = _mapper.Map<List<StudentDto>>(students),
+                    Payments = _mapper.Map<List<PaymentResponseDto>>(payments)
+                };
+                
+                return ApiResponseDto<object>.SuccessResponse(consolidatedData);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponseDto<object>.ErrorResponse($"Error loading payment management data: {ex.Message}");
+            }
+        }
+
+        public async Task<ApiResponseDto<BulkPaymentResultDto>> ProcessBulkPaymentAsync(BulkPaymentDto request, int userId)
+        {
+            var result = new BulkPaymentResultDto
+            {
+                TotalStudents = request.StudentIds.Count
+            };
+
+            foreach (var studentId in request.StudentIds)
+            {
+                try
+                {
+                    var student = await _studentRepository.GetByIdAsync(studentId);
+                    if (student == null)
+                    {
+                        result.Errors.Add($"Student {studentId} not found");
+                        result.FailedPayments++;
+                        continue;
+                    }
+
+                    var feeStructure = await _feeStructureRepository.GetByClassSectionIdAsync(student.ClassSectionId);
+                    if (feeStructure == null)
+                    {
+                        result.Errors.Add($"Fee structure not found for student {studentId}");
+                        result.FailedPayments++;
+                        continue;
+                    }
+
+                    var baseAmount = request.FeeType switch
+                    {
+                        "Tuition Fee" => Math.Round(feeStructure.TuitionFee / 10, 2),
+                        "Library Fee" => Math.Round(feeStructure.LibraryFee / 10, 2),
+                        "Bus Fee" => await CalculateBusFeeAsync(student),
+                        _ => 0
+                    };
+
+                    if (baseAmount == 0)
+                    {
+                        result.Errors.Add($"Invalid fee type for student {studentId}");
+                        result.FailedPayments++;
+                        continue;
+                    }
+
+                    var receiptNumber = await GenerateReceiptNumberAsync();
+                    var transactionId = $"BULK{DateTime.Now:yyyyMMddHHmmss}{studentId}";
+
+                    var payment = new Payment
+                    {
+                        StudentId = studentId,
+                        FeeType = request.FeeType,
+                        PaymentFrequency = request.PaymentFrequency,
+                        TuitionFee = request.FeeType == "Tuition Fee" ? baseAmount : 0,
+                        LibraryFee = request.FeeType == "Library Fee" ? baseAmount : 0,
+                        BusFee = request.FeeType == "Bus Fee" ? baseAmount : 0,
+                        TotalAmount = baseAmount,
+                        AmountPaid = baseAmount,
+                        Balance = 0,
+                        Status = PaymentStatus.Paid,
+                        PaymentMethod = request.PaymentMethod == "Cash" ? Models.PaymentMethod.Cash : Models.PaymentMethod.Cheque,
+                        TransactionId = transactionId,
+                        DueDate = DateTime.Now,
+                        PaidDate = DateTime.Now,
+                        PaymentMonth = request.PaymentMonth,
+                        PaymentYear = request.PaymentYear,
+                        Notes = $"Bulk payment - {request.Notes}",
+                        CreatedAt = DateTime.Now,
+                        UpdatedAt = DateTime.Now
+                    };
+
+                    await _paymentRepository.AddAsync(payment);
+                    result.SuccessfulPayments++;
+                    result.TotalAmount += baseAmount;
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"Error processing student {studentId}: {ex.Message}");
+                    result.FailedPayments++;
+                }
+            }
+
+            return ApiResponseDto<BulkPaymentResultDto>.SuccessResponse(result, "Bulk payment processing completed");
+        }
+
+        public async Task<ApiResponseDto<byte[]>> ExportPaymentsAsync(int? classId, int? month, int? year)
+        {
+            var payments = await _paymentRepository.GetAllAsync();
+            
+            if (classId.HasValue)
+                payments = payments.Where(p => p.Student.ClassSectionId == classId.Value);
+            if (month.HasValue)
+                payments = payments.Where(p => p.DueDate.Month == month.Value);
+            if (year.HasValue)
+                payments = payments.Where(p => p.DueDate.Year == year.Value);
+
+            var csv = "Student ID,Student Name,Class,Fee Type,Amount,Status,Payment Date,Due Date\n";
+            foreach (var payment in payments)
+            {
+                csv += $"{payment.Student.StudentId},{payment.Student.FirstName} {payment.Student.LastName}," +
+                       $"Class {payment.Student.ClassSection.Class}-{payment.Student.ClassSection.Section}," +
+                       $"{payment.FeeType},{payment.TotalAmount},{payment.Status}," +
+                       $"{payment.PaidDate?.ToString("yyyy-MM-dd") ?? "N/A"},{payment.DueDate:yyyy-MM-dd}\n";
+            }
+
+            return ApiResponseDto<byte[]>.SuccessResponse(System.Text.Encoding.UTF8.GetBytes(csv));
         }
     }
 }

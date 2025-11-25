@@ -87,34 +87,42 @@ const Students: React.FC = () => {
 
   const fetchAllData = async () => {
     try {
-      // Base API calls for all users
-      const apiCalls = [
-        api.get('/Student').catch(() => ({ data: { success: false, data: [] } })),
-        api.get('/ClassSection').catch(() => ({ data: { success: false, data: [] } }))
-      ];
+      // Single consolidated API call
+      const response = await api.get('/Student/consolidated');
       
-      // Only fetch pending approvals for Admin users
-      if (user?.role === 'Admin') {
-        apiCalls.push(api.get('/Student/pending-approvals').catch(() => ({ data: { success: false, data: [] } })));
-      }
-      
-      const results = await Promise.all(apiCalls);
-      const [studentsRes, classesRes, pendingRes] = results;
+      if (response.data?.success) {
+        const data = response.data.data;
+        setStudents(data.students || []);
+        setClassSections(data.classSections || []);
+        setPendingStudents(data.pendingApprovals || []);
+      } else {
+        // Fallback to individual API calls if consolidated fails
+        const apiCalls = [
+          api.get('/Student').catch(() => ({ data: { success: false, data: [] } })),
+          api.get('/ClassSection').catch(() => ({ data: { success: false, data: [] } }))
+        ];
+        
+        if (user?.role === 'Admin') {
+          apiCalls.push(api.get('/Student/pending-approvals').catch(() => ({ data: { success: false, data: [] } })));
+        }
+        
+        const results = await Promise.all(apiCalls);
+        const [studentsRes, classesRes, pendingRes] = results;
 
-      if (studentsRes.data?.success) {
-        setStudents(studentsRes.data.data);
-      } else if (user?.role === 'Staff' && studentsRes.data?.message?.includes('not assigned')) {
-        // Handle case where staff is not assigned to any class
-        console.warn('Staff user not assigned to any class');
-        setStudents([]);
-      }
-      
-      if (classesRes.data?.success) {
-        setClassSections(classesRes.data.data);
-      }
-      
-      if (user?.role === 'Admin' && pendingRes?.data?.success) {
-        setPendingStudents(pendingRes.data.data);
+        if (studentsRes.data?.success) {
+          setStudents(studentsRes.data.data);
+        } else if (user?.role === 'Staff' && studentsRes.data?.message?.includes('not assigned')) {
+          console.warn('Staff user not assigned to any class');
+          setStudents([]);
+        }
+        
+        if (classesRes.data?.success) {
+          setClassSections(classesRes.data.data);
+        }
+        
+        if (user?.role === 'Admin' && pendingRes?.data?.success) {
+          setPendingStudents(pendingRes.data.data);
+        }
       }
     } catch (error) {
       console.error('Students data fetch error:', error);

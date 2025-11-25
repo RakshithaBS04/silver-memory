@@ -1,5 +1,6 @@
 using AutoMapper;
 using SchoolFeeManagementAPI.DTOs.Common;
+using SchoolFeeManagementAPI.DTOs.Student;
 using SchoolFeeManagementAPI.Interfaces.Repositories;
 using SchoolFeeManagementAPI.Interfaces.Services;
 using SchoolFeeManagementAPI.Models;
@@ -9,14 +10,16 @@ namespace SchoolFeeManagementAPI.Services
     public class DocumentService : IDocumentService
     {
         private readonly IDocumentRepository _documentRepository;
+        private readonly IStudentRepository _studentRepository;
         private readonly IFileService _fileService;
         private readonly IMapper _mapper;
         private readonly string[] _allowedExtensions = { ".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png" };
         private readonly long _maxFileSize = 10 * 1024 * 1024; // 10MB
 
-        public DocumentService(IDocumentRepository documentRepository, IFileService fileService, IMapper mapper)
+        public DocumentService(IDocumentRepository documentRepository, IStudentRepository studentRepository, IFileService fileService, IMapper mapper)
         {
             _documentRepository = documentRepository;
+            _studentRepository = studentRepository;
             _fileService = fileService;
             _mapper = mapper;
         }
@@ -101,6 +104,37 @@ namespace SchoolFeeManagementAPI.Services
             var documents = await _documentRepository.GetByStudentIdAsync(studentId);
             var documentDtos = _mapper.Map<List<DocumentDto>>(documents);
             return ApiResponseDto<IEnumerable<DocumentDto>>.SuccessResponse(documentDtos);
+        }
+
+        public async Task<ApiResponseDto<object>> GetParentDocumentsAsync(int userId)
+        {
+            try
+            {
+                // Get parent's students
+                var students = await _studentRepository.GetByParentUserIdAsync(userId);
+                if (!students.Any())
+                {
+                    return ApiResponseDto<object>.ErrorResponse("No students found for this parent");
+                }
+
+                var student = students.First();
+                
+                // Get documents for the student
+                var documents = await _documentRepository.GetByStudentIdAsync(student.Id);
+                
+                var consolidatedData = new
+                {
+                    Students = _mapper.Map<List<StudentDto>>(students),
+                    Documents = _mapper.Map<List<DocumentDto>>(documents),
+                    StudentId = student.Id
+                };
+                
+                return ApiResponseDto<object>.SuccessResponse(consolidatedData);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponseDto<object>.ErrorResponse($"Error loading parent documents: {ex.Message}");
+            }
         }
     }
 }

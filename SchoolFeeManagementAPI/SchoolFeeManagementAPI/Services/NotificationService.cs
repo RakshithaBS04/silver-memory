@@ -220,12 +220,12 @@ namespace SchoolFeeManagementAPI.Services
                 notification.EmailError = "No email address provided";
             }
 
-            if (notification.SendSms && !string.IsNullOrEmpty(user.PhoneNumber))
+            if (notification.SendSms)
             {
                 try
                 {
                     var smsSent = await _smsService.SendSmsAsync(
-                        user.PhoneNumber,
+                        user.PhoneNumber ?? "default",
                         $"{notification.Subject}: {notification.Message}"
                     );
                     notification.SmsStatus = smsSent ? NotificationStatus.Sent : NotificationStatus.Failed;
@@ -236,11 +236,6 @@ namespace SchoolFeeManagementAPI.Services
                     notification.SmsStatus = NotificationStatus.Failed;
                     notification.SmsError = ex.Message;
                 }
-            }
-            else if (notification.SendSms)
-            {
-                notification.SmsStatus = NotificationStatus.Failed;
-                notification.SmsError = "No phone number provided";
             }
 
             notification.SentAt = DateTime.UtcNow;

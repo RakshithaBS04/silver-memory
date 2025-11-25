@@ -11,5 +11,6 @@ namespace SchoolFeeManagementAPI.Interfaces.Services
         Task<ApiResponseDto<IEnumerable<ClassSectionDto>>> GetClassSectionsByClassAsync(int classNum);
         Task<ApiResponseDto<string>> DeleteClassSectionAsync(int id);
         Task<ApiResponseDto<string>> UpdateStudentCountAsync(int classSectionId);
+        Task<ApiResponseDto<object>> GetMainClassSectionDataAsync();
     }
 }

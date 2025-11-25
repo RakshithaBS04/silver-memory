@@ -95,5 +95,16 @@ namespace SchoolFeeManagementAPI.Controllers
             var result = await _documentService.GetDocumentsByStudentAsync(studentId);
             return Ok(result);
         }
+
+        [HttpGet("parent-documents")]
+        [Authorize(Roles = "Parent")]
+        public async Task<ActionResult<ApiResponseDto<object>>> GetParentDocuments()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var result = await _documentService.GetParentDocumentsAsync(userId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
     }
 }

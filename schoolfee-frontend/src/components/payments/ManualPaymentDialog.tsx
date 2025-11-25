@@ -126,17 +126,29 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
         }));
         
         calculateDuesAndFines(payments);
+        
+        // Auto-calculate amount for the next month
+        if (payment.feeType) {
+          calculateAmountWithFine(payment.feeType, nextMonth.month, nextMonth.year, studentId);
+        }
       }
     } catch (error) {
-      // Silently handle API failure - use current month
+      // Use current month as fallback
+      const currentMonth = currentDate.getMonth() + 1;
+      const currentYear = currentDate.getFullYear();
       setStudentDues([]);
       setDueAmount(0);
       setFineAmount(0);
       setPayment(prev => ({
         ...prev,
-        paymentMonth: currentDate.getMonth() + 1,
-        paymentYear: currentDate.getFullYear()
+        paymentMonth: currentMonth,
+        paymentYear: currentYear
       }));
+      
+      // Auto-calculate amount for current month
+      if (payment.feeType) {
+        calculateAmountWithFine(payment.feeType, currentMonth, currentYear, studentId);
+      }
     }
   };
 
@@ -209,8 +221,19 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
       }
     }
 
-    // Check for previous unpaid months
+    // Check for duplicate payments
     if (payment.paymentFrequency === 'Monthly' && payment.feeType && payment.paymentMonth && payment.paymentYear) {
+      const isDuplicate = studentDues.some(due => {
+        return due.paymentMonth === payment.paymentMonth &&
+               due.paymentYear === payment.paymentYear &&
+               due.feeType === payment.feeType &&
+               (due.status === 'Paid' || due.status === 2);
+      });
+      
+      if (isDuplicate) {
+        newErrors.paymentMonth = 'Payment already made for this month and fee type';
+      }
+      
       const hasPreviousUnpaid = studentDues.some(due => {
         const dueMonth = due.paymentMonth;
         const dueYear = due.paymentYear;
@@ -301,10 +324,7 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
         confirmButtonColor: '#4CAF50'
       });
       
-      // Trigger dashboard refresh for parent
-      window.dispatchEvent(new CustomEvent('paymentComplete'));
-      
-      onClose();
+      // Note: onClose() is called from parent component after successful onSubmit
     } catch (error) {
       console.error('Payment submission failed:', error);
       await Swal.fire({
@@ -486,7 +506,8 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
     const dueDate = new Date(year, month - 1, 15);
     const currentDate = new Date();
     const daysDiff = Math.floor((currentDate.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
-    const fine = daysDiff > 0 ? daysDiff * 50 : 0;
+    // Fine only applies to Tuition Fee
+    const fine = (daysDiff > 0 && feeType === 'Tuition Fee') ? daysDiff * 50 : 0;
     
     const totalAmount = baseAmount + fine;
     setPayment(prev => ({ ...prev, amount: totalAmount }));
@@ -523,9 +544,9 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
           Record cash or cheque payments received from parents
         </Typography>
 
-        {isAfter15th && payment.paymentFrequency === 'Monthly' && fineAmount > 0 && (
+        {isAfter15th && payment.paymentFrequency === 'Monthly' && payment.feeType === 'Tuition Fee' && fineAmount > 0 && (
           <Alert severity="warning" sx={{ mb: 2 }}>
-            Late fine of ₹{fineAmount} ({lateDays} days × ₹50/day) will be automatically added as payment is after 15th of the month.
+            Late fine of ₹{fineAmount} ({lateDays} days × ₹50/day) will be automatically added as payment is after 15th of the month. (Fine applies only to Tuition Fee)
           </Alert>
         )}
 
@@ -537,9 +558,9 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
                 value={payment.studentId || ''}
                 onChange={(e) => {
                   const studentId = Number(e.target.value);
-                  setPayment({ ...payment, studentId });
+                  setPayment(prev => ({ ...prev, studentId }));
                   
-                  // Fetch student's payment history to find next unpaid month
+                  // Fetch student's payment history to find next unpaid month and amount
                   if (studentId > 0) {
                     fetchStudentDues(studentId);
                   }
@@ -583,7 +604,15 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
               <InputLabel>Fee Type <span style={{color: 'red'}}>*</span></InputLabel>
               <Select
                 value={payment.feeType}
-                onChange={(e) => handleFeeTypeChange(e.target.value)}
+                onChange={(e) => {
+                  const feeType = e.target.value;
+                  setPayment(prev => ({ ...prev, feeType }));
+                  
+                  // Auto-calculate amount when fee type changes
+                  if (payment.studentId && payment.paymentMonth && payment.paymentYear) {
+                    calculateAmountWithFine(feeType, payment.paymentMonth, payment.paymentYear, Number(payment.studentId));
+                  }
+                }}
                 label="Fee Type"
               >
                 <MenuItem value="Tuition Fee">Tuition Fee</MenuItem>
@@ -598,8 +627,14 @@ const ManualPaymentDialog: React.FC<ManualPaymentDialogProps> = ({
             </FormControl>
           </Grid>
 
-          {payment.paymentFrequency === 'Monthly' && payment.feeType !== 'Bus' && (
+          {payment.paymentFrequency === 'Monthly' && payment.feeType !== 'Bus Fee' && (
             <>
+              <Grid item xs={12}>
+                <Alert severity="info" sx={{ mb: 1 }}>
+                  Next unpaid month: <strong>{getMonthName(payment.paymentMonth || currentDate.getMonth() + 1)} {payment.paymentYear}</strong>
+                  {payment.amount > 0 && ` - Amount: ₹${payment.amount.toLocaleString()}`}
+                </Alert>
+              </Grid>
               <Grid item xs={12} sm={6}>
                 <FormControl fullWidth error={!!errors.paymentMonth}>
                   <InputLabel>Payment Month</InputLabel>

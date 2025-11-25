@@ -55,21 +55,37 @@ const StaffDashboard: React.FC = () => {
 
   const fetchDashboardData = async () => {
     try {
-      const response = await api.get('/Dashboard/staff');
-      if (response.data.success) {
-        setData(response.data.data);
+      // Use consolidated endpoint
+      const response = await api.get('/Dashboard/consolidated');
+      const consolidatedData = response.data?.data;
+      
+      if (consolidatedData?.staffData) {
+        const staffData = consolidatedData.staffData;
+        setData({
+          classSection: staffData.classSection || 'Not Assigned',
+          totalStudents: staffData.totalStudents || 0,
+          studentsWithPendingFees: staffData.studentsWithPendingFees || 0,
+          assignedTickets: staffData.assignedTickets || 0,
+          recentTickets: staffData.recentTickets || [],
+        });
+      } else {
+        // Fallback to individual endpoint
+        const staffResponse = await api.get('/Dashboard/staff');
+        if (staffResponse.data.success) {
+          setData(staffResponse.data.data);
+        } else {
+          throw new Error('Staff dashboard data not available');
+        }
       }
     } catch (error) {
-      // Mock data
+      console.error('Staff dashboard fetch error:', error);
+      // No fallback - only show database data
       setData({
-        classSection: 'Class 10-A',
-        totalStudents: 35,
-        studentsWithPendingFees: 5,
-        assignedTickets: 3,
-        recentTickets: [
-          { id: 1, subject: 'Payment Issue', status: 'Open', createdAt: '2024-01-15' },
-          { id: 2, subject: 'Student Record Update', status: 'In Progress', createdAt: '2024-01-14' },
-        ],
+        classSection: 'Not Assigned',
+        totalStudents: 0,
+        studentsWithPendingFees: 0,
+        assignedTickets: 0,
+        recentTickets: [],
       });
     } finally {
       setLoading(false);

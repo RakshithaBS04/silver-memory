@@ -52,6 +52,16 @@ namespace SchoolFeeManagementAPI.Controllers
             return result.Success ? Ok(result) : BadRequest(result);
         }
 
+        [HttpGet("consolidated")]
+        public async Task<ActionResult<ApiResponseDto<ConsolidatedDashboardDto>>> GetConsolidatedDashboard()
+        {
+            if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+                return Unauthorized("Invalid user");
+            
+            var result = await _dashboardService.GetConsolidatedDashboardAsync(userId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
         [HttpGet("recent-activities")]
         public async Task<ActionResult<ApiResponseDto<object>>> GetRecentActivities()
         {

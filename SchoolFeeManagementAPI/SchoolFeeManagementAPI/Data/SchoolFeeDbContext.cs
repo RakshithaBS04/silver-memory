@@ -17,6 +17,7 @@ namespace SchoolFeeManagementAPI.Data
         public DbSet<SupportTicket> SupportTickets { get; set; }
         public DbSet<Document> Documents { get; set; }
         public DbSet<Notification> Notifications { get; set; }
+        public DbSet<AuditLog> AuditLogs { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -87,6 +88,7 @@ namespace SchoolFeeManagementAPI.Data
                 entity.Property(e => e.TotalAmount).HasPrecision(18, 2);
                 entity.Property(e => e.AmountPaid).HasPrecision(18, 2);
                 entity.Property(e => e.Balance).HasPrecision(18, 2);
+                entity.Property(e => e.LateFee).HasPrecision(18, 2);
                 
                 entity.HasOne(e => e.Student)
                     .WithMany(e => e.Payments)
@@ -180,6 +182,18 @@ namespace SchoolFeeManagementAPI.Data
                     .WithMany()
                     .HasForeignKey(e => e.PaymentId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // AuditLog configurations
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Action).HasConversion<int>();
+                
+                entity.HasOne(e => e.User)
+                    .WithMany()
+                    .HasForeignKey(e => e.UserId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
             base.OnModelCreating(modelBuilder);

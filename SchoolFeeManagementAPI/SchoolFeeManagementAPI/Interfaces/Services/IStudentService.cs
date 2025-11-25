@@ -13,5 +13,6 @@ namespace SchoolFeeManagementAPI.Interfaces.Services
         Task<ApiResponseDto<IEnumerable<StudentDto>>> GetStudentsByParentAsync(int parentUserId);
         Task<ApiResponseDto<IEnumerable<StudentDto>>> GetStudentsByClassSectionAsync(int classSectionId);
         Task<ApiResponseDto<string>> LinkParentToStudentAsync(string studentId, int parentUserId);
+        Task<ApiResponseDto<object>> GetConsolidatedStudentDataAsync(int userId, string userRole);
     }
 }

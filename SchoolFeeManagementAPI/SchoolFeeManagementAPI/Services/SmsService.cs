@@ -43,9 +43,9 @@ namespace SchoolFeeManagementAPI.Services
               
                 TwilioClient.Init(_smsSettings.TwilioAccountSid, _smsSettings.TwilioAuthToken);
                
-                string targetPhoneNumber = "+918217000620"; // verified number
+                string targetPhoneNumber = "+918217000620"; // Twilio trial verified number
                 
-                _logger.LogInformation("Overriding phone number for trial account. Original: {Original}, Using: {Target}", phoneNumber, targetPhoneNumber);
+                _logger.LogInformation("Using verified number for Twilio trial. Original: {Original}, Sending to: {Target}", phoneNumber, targetPhoneNumber);
       
                 var messageResource = await MessageResource.CreateAsync(
                     body: message,

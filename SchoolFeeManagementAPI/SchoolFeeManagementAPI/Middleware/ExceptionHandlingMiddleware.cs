@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using SchoolFeeManagementAPI.DTOs.Common;
+using SchoolFeeManagementAPI.Services;
+using SchoolFeeManagementAPI.Models;
+using System.Security.Claims;
 
 namespace SchoolFeeManagementAPI.Middleware
 {
@@ -8,11 +11,13 @@ namespace SchoolFeeManagementAPI.Middleware
     {
         private readonly RequestDelegate _next;
         private readonly ILogger<ExceptionHandlingMiddleware> _logger;
+        private readonly IServiceProvider _serviceProvider;
 
-        public ExceptionHandlingMiddleware(RequestDelegate next, ILogger<ExceptionHandlingMiddleware> logger)
+        public ExceptionHandlingMiddleware(RequestDelegate next, ILogger<ExceptionHandlingMiddleware> logger, IServiceProvider serviceProvider)
         {
             _next = next;
             _logger = logger;
+            _serviceProvider = serviceProvider;
         }
 
         public async Task InvokeAsync(HttpContext context)

@@ -8,6 +8,7 @@ namespace SchoolFeeManagementAPI.DTOs.Common
         public int Class { get; set; }
         public string Section { get; set; } = string.Empty;
         public int TotalStudents { get; set; }
+        public string? ClassTeacher { get; set; }
     }
 
     public class FeeStructureDto

@@ -65,7 +65,7 @@ namespace SchoolFeeManagementAPI.Services
 
         public async Task<ApiResponseDto<IEnumerable<ClassSectionDto>>> GetClassSectionsAsync()
         {
-            var classSections = await _classSectionRepository.GetAllAsync();
+            var classSections = await _classSectionRepository.GetAllWithStaffAsync();
             var classSectionDtos = _mapper.Map<List<ClassSectionDto>>(classSections);
             return ApiResponseDto<IEnumerable<ClassSectionDto>>.SuccessResponse(classSectionDtos);
         }
@@ -104,6 +104,26 @@ namespace SchoolFeeManagementAPI.Services
         {
             await _classSectionRepository.UpdateStudentCountAsync(classSectionId);
             return ApiResponseDto<string>.SuccessResponse("", "Student count updated successfully");
+        }
+
+        public async Task<ApiResponseDto<object>> GetMainClassSectionDataAsync()
+        {
+            try
+            {
+                var classSections = await _classSectionRepository.GetAllWithStaffAsync();
+                var classSectionDtos = _mapper.Map<List<ClassSectionDto>>(classSections);
+                
+                var consolidatedData = new
+                {
+                    ClassSections = classSectionDtos
+                };
+                
+                return ApiResponseDto<object>.SuccessResponse(consolidatedData);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponseDto<object>.ErrorResponse($"Error loading class section data: {ex.Message}");
+            }
         }
     }
 }

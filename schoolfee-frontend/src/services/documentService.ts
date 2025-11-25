@@ -1,13 +1,34 @@
 import api from './api';
 
+export interface DocumentUploadData {
+  file: File;
+  documentType: number;
+  description?: string;
+  studentId?: number;
+}
+
 export const documentService = {
-  upload: (data: FormData) => {
-    return api.post('/Document/upload', data, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    });
+  upload: async (data: FormData) => {
+    try {
+      const response = await api.post('/Document/upload', data, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      return response;
+    } catch (error) {
+      console.error('Document upload error:', error);
+      throw error;
+    }
   },
 
-  getAll: () => api.get('/Document'),
+  getAll: async () => {
+    try {
+      return await api.get('/Document');
+    } catch (error) {
+      console.error('Get documents error:', error);
+      throw error;
+    }
+  },
+
   getById: (id: number) => api.get(`/Document/${id}`),
   getByStudent: (studentId: number) => api.get(`/Document/by-student/${studentId}`),
   

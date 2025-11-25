@@ -34,8 +34,11 @@ namespace SchoolFeeManagementAPI.Services
         public async Task<ApiResponseDto<LoginResponseDto>> LoginAsync(LoginRequestDto request)
         {
             var user = await _userRepository.GetByEmailAsync(request.Email);
-            if (user == null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
-                return ApiResponseDto<LoginResponseDto>.ErrorResponse("Invalid email or password");
+            if (user == null)
+                return ApiResponseDto<LoginResponseDto>.ErrorResponse("User not found");
+                
+            if (!BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+                return ApiResponseDto<LoginResponseDto>.ErrorResponse("Password is incorrect");
 
             if (!user.IsApproved)
                 return ApiResponseDto<LoginResponseDto>.ErrorResponse("Account pending approval");

@@ -36,5 +36,10 @@ namespace SchoolFeeManagementAPI.Repositories
                 await _context.SaveChangesAsync();
             }
         }
+
+        public async Task<IEnumerable<ClassSection>> GetAllWithStaffAsync()
+        {
+            return await _dbSet.Include(cs => cs.Staff).ToListAsync();
+        }
     }
 }

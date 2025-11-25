@@ -39,29 +39,66 @@ const ParentDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [feeOptions, setFeeOptions] = useState<any>(null);
 
-  const fetchFeeOptions = useCallback(async () => {
-    try {
-      const studentsRes = await api.get('/Student/by-parent');
-      if (studentsRes.data?.success && studentsRes.data.data.length > 0) {
-        const student = studentsRes.data.data[0];
-        const response = await api.get(`/Payment/fee-options/${student.id}`);
-        if (response.data?.success) {
-          setFeeOptions(response.data.data);
-        }
-      }
-    } catch (error) {
-      console.error('Fee options fetch error:', error);
-    }
-  }, []);
-
   const fetchDashboardData = useCallback(async () => {
     if (!user) return;
     
     try {
-      // Single API call to get students
-      const studentRes = await api.get('/Student/by-parent');
+      const response = await api.get('/Dashboard/consolidated');
+      const consolidatedData = response.data?.data;
       
-      if (!studentRes.data?.success || !studentRes.data.data.length) {
+      if (consolidatedData?.parentData) {
+        const parentData = consolidatedData.parentData;
+        const payments = consolidatedData.payments || [];
+        
+        // Process children data from parent dashboard
+        const processedChildren = parentData.children?.map((child: any) => ({
+          id: child.id,
+          name: child.name,
+          className: child.class,
+          section: 'A',
+          totalFees: 0,
+          paidAmount: child.paidAmount || 0,
+          pendingAmount: child.pendingFees || 0,
+          overdueAmount: child.hasOverdueFees ? child.pendingFees : 0,
+        })) || [];
+        
+        // Process recent payments - only show paid payments
+        const recentPayments = payments
+          .filter((p: any) => 
+            processedChildren.some(child => child.id === p.studentId) &&
+            (p.status === 'Paid' || p.status === 2)
+          )
+          .sort((a: any, b: any) => new Date(b.paidDate || b.createdAt).getTime() - new Date(a.paidDate || a.createdAt).getTime())
+          .slice(0, 5)
+          .map((payment: any) => {
+            const student = processedChildren.find(child => child.id === payment.studentId);
+            return {
+              id: payment.id,
+              studentName: student?.name || 'Unknown Student',
+              amount: payment.amountPaid || payment.totalAmount || 0,
+              date: new Date(payment.paidDate || payment.createdAt).toLocaleDateString(),
+              status: 'Paid',
+              paymentMethod: payment.paymentMethodName || payment.paymentMethod || 'Online',
+              receiptNumber: payment.receiptNumber || `RCP${payment.id}`,
+              paymentType: payment.feeTypeName || 'Fee Payment',
+              monthYear: payment.monthYearDisplay || 'Full Year'
+            };
+          });
+        
+        setData({
+          children: processedChildren,
+          totalChildren: processedChildren.length,
+          totalPendingPayments: parentData.pendingPaymentsCount || 0,
+          totalOverduePayments: parentData.overduePayments || 0,
+          recentPayments,
+        });
+        
+        setFeeOptions({
+          totalPendingAmount: parentData.totalPendingFees || 0,
+          nextDueDate: parentData.nextDueDate || new Date(Date.now() + 15 * 24 * 60 * 60 * 1000)
+        });
+      } else {
+        // No data available from API
         setData({
           children: [],
           totalChildren: 0,
@@ -69,68 +106,11 @@ const ParentDashboard: React.FC = () => {
           totalOverduePayments: 0,
           recentPayments: [],
         });
-        setLoading(false);
-        return;
+        setFeeOptions({ totalPendingAmount: 0, nextDueDate: null });
       }
-      
-      const students = studentRes.data.data;
-      
-      // Single batch API call for all payment histories
-      const paymentPromises = students.map((student: any) => 
-        api.get(`/Payment/history/${student.id}`).catch(() => ({ data: { success: false, data: null } }))
-      );
-      
-      const paymentResults = await Promise.all(paymentPromises);
-      
-      // Process all data in memory
-      const processedChildren = students.map((student: any, index: number) => {
-        const paymentRes = paymentResults[index];
-        const paymentHistory = paymentRes.data?.success ? paymentRes.data.data : null;
-        const payments = paymentHistory?.payments || [];
-        const paidPayments = payments.filter((p: any) => p.status === 'Paid' || p.status === 2);
-        const totalPaidAmount = paidPayments.reduce((sum: number, p: any) => sum + (p.totalAmount || p.amountPaid || 0), 0);
-        
-        return {
-          id: student.id || 0,
-          name: `${student.firstName || ''} ${student.lastName || ''}`,
-          className: student.classSection?.class || student.class || 'N/A',
-          section: student.classSection?.section || student.section || 'N/A',
-          totalFees: 0,
-          paidAmount: totalPaidAmount || 0,
-          pendingAmount: 0,
-          overdueAmount: 0,
-          payments: paidPayments
-        };
-      });
-      
-      // Process recent payments
-      const allPayments = processedChildren.flatMap(child => 
-        child.payments.map((p: any) => ({ ...p, studentName: child.name }))
-      );
-      
-      const recentPayments = allPayments
-        .filter(p => p.totalAmount > 0)
-        .sort((a, b) => new Date(b.paidDate || b.createdAt).getTime() - new Date(a.paidDate || a.createdAt).getTime())
-        .slice(0, 5);
-      
-      setData({
-        children: processedChildren,
-        totalChildren: processedChildren.length,
-        totalPendingPayments: processedChildren.filter(child => child.pendingAmount > 0).length,
-        totalOverduePayments: processedChildren.filter(child => child.overdueAmount > 0).length,
-        recentPayments: recentPayments.map((payment: any) => ({
-          id: payment.id,
-          studentName: payment.studentName,
-          amount: payment.totalAmount || payment.amountPaid || 0,
-          date: new Date(payment.paidDate || payment.createdAt).toLocaleDateString(),
-          status: 'Paid',
-          paymentMethod: payment.paymentMethodName || payment.paymentMethod || 'Online',
-          receiptNumber: payment.receiptNumber || payment.transactionId || `RCP${payment.id}`,
-          paymentType: 'Fee Payment'
-        })),
-      });
     } catch (error) {
       console.error('Parent dashboard data fetch error:', error);
+      // No fallback - only show database data
       setData({
         children: [],
         totalChildren: 0,
@@ -138,6 +118,7 @@ const ParentDashboard: React.FC = () => {
         totalOverduePayments: 0,
         recentPayments: [],
       });
+      setFeeOptions({ totalPendingAmount: 0, nextDueDate: null });
     }
     
     setLoading(false);
@@ -154,15 +135,12 @@ const ParentDashboard: React.FC = () => {
   useEffect(() => {
     if (user) {
       fetchDashboardData();
-      fetchFeeOptions();
     }
     
+    // Refresh data when payments are completed
     const handlePaymentComplete = () => {
       if (user) {
-        setTimeout(() => {
-          fetchDashboardData();
-          fetchFeeOptions();
-        }, 1000);
+        fetchDashboardData();
       }
     };
     
@@ -171,53 +149,11 @@ const ParentDashboard: React.FC = () => {
     return () => {
       window.removeEventListener('paymentComplete', handlePaymentComplete);
     };
-  }, [user, fetchDashboardData, fetchFeeOptions]);
+  }, [user, fetchDashboardData]);
 
-  const processSingleStudent = async (student: any) => {
-    try {
-      // Get fee structure based on student's class section
-      const feeRes = await api.get(`/FeeStructure/by-class-section/${student.classSectionId}`);
-      const paymentRes = await api.get(`/Payment/history/${student.id}`);
-      
-      const feeStructure = feeRes.data?.success ? feeRes.data.data : null;
-      const totalFees = feeStructure ? feeStructure.totalAmount : 0;
-      
-      const paymentHistory = paymentRes.data?.success ? paymentRes.data.data : null;
-      const payments = paymentHistory?.payments || [];
-      const totalPaidAmount = payments.reduce((sum: number, p: any) => sum + (p.amount || 0), 0);
-      const pendingAmount = Math.max(0, totalFees - totalPaidAmount);
-      
-      const overdueAmount = pendingAmount > 0 ? pendingAmount : 0;
-      
-      return {
-        id: student.id,
-        name: `${student.firstName} ${student.lastName}`,
-        className: student.classSection?.class || student.class || 'N/A',
-        section: student.classSection?.section || student.section || 'N/A',
-        totalFees,
-        paidAmount: totalPaidAmount,
-        pendingAmount,
-        overdueAmount,
-      };
-    } catch (error) {
-      console.error(`Error processing student ${student.id}:`, error);
-      return {
-        id: student.id,
-        name: `${student.firstName} ${student.lastName}`,
-        className: student.classSection?.class || student.class || 'N/A',
-        section: student.classSection?.section || student.section || 'N/A',
-        totalFees: 0,
-        paidAmount: 0,
-        pendingAmount: 0,
-        overdueAmount: 0,
-      };
-    }
-  };
 
-  const calculatePendingAmount = () => {
-    if (!feeOptions?.availableFees) return 0;
-    return feeOptions.totalPendingAmount || 0;
-  };
+
+
 
   const StatCard = ({ title, value, icon, color, subtitle }: any) => (
     <Card
@@ -348,7 +284,7 @@ const ParentDashboard: React.FC = () => {
           <Box className="animate-slide-up" sx={{ animationDelay: '0.1s' }}>
             <StatCard
               title="My Children"
-              value={1}
+              value={data.totalChildren}
               icon={<School />}
               color="#1e3a8a"
               subtitle="Enrolled students"
@@ -359,7 +295,7 @@ const ParentDashboard: React.FC = () => {
           <Box className="animate-slide-up" sx={{ animationDelay: '0.2s' }}>
             <StatCard
               title="Pending Payments"
-              value={loading ? 0 : (calculatePendingAmount() > 0 ? 1 : 0)}
+              value={data.totalPendingPayments}
               icon={<Payment />}
               color="#f59e0b"
               subtitle="Awaiting payment"
@@ -370,7 +306,7 @@ const ParentDashboard: React.FC = () => {
           <Box className="animate-slide-up" sx={{ animationDelay: '0.3s' }}>
             <StatCard
               title="Overdue Payments"
-              value={loading ? 0 : (feeOptions?.availableFees?.some((fee: any) => fee.pendingMonths?.some((month: any) => month.isOverdue)) ? 1 : 0)}
+              value={data.totalOverduePayments}
               icon={<Warning />}
               color="#ef4444"
               subtitle="Requires attention"
@@ -417,7 +353,6 @@ const ParentDashboard: React.FC = () => {
                 </Typography>
               </Box>
               {data.children?.map((child) => {
-                const nextDueInfo = JSON.parse(localStorage.getItem('nextDueInfo') || 'null');
                 return (
                   <Card key={child.id} variant="outlined" sx={{ mb: 2 }}>
                     <CardContent>
@@ -437,7 +372,7 @@ const ParentDashboard: React.FC = () => {
                         </Box>
                         <Box textAlign="right">
                           <Typography variant="h6" color="primary">
-                            ₹{calculatePendingAmount().toLocaleString()}
+                            ₹{child.pendingAmount.toLocaleString()}
                           </Typography>
                           <Typography variant="body2" color="textSecondary">
                             Pending Amount
@@ -447,7 +382,7 @@ const ParentDashboard: React.FC = () => {
                       
                       {/* Payment Status and Options */}
                       <Box mb={2}>
-                        {calculatePendingAmount() === 0 ? (
+                        {child.pendingAmount === 0 ? (
                           <Box p={2} bgcolor="success.50" borderRadius={1}>
                             <Typography variant="subtitle2" color="success.main" fontWeight="bold">
                               ✅ All Fees Paid
@@ -466,7 +401,7 @@ const ParentDashboard: React.FC = () => {
                               <Box display="flex" justifyContent="space-between" mb={1}>
                                 <Typography variant="body2">Total Pending:</Typography>
                                 <Typography variant="body2" fontWeight="bold" color="error.main">
-                                  ₹{calculatePendingAmount().toLocaleString()}
+                                  ₹{child.pendingAmount.toLocaleString()}
                                 </Typography>
                               </Box>
                               <Box display="flex" justifyContent="space-between">
@@ -489,7 +424,7 @@ const ParentDashboard: React.FC = () => {
                                   sx={{ textTransform: 'none' }}
                                   href="/payment-portal"
                                 >
-                                  💳 Pay Now - ₹{calculatePendingAmount().toLocaleString()}
+                                  💳 Pay Now - ₹{child.pendingAmount.toLocaleString()}
                                 </Button>
                               </Box>
                             </Box>
@@ -504,14 +439,14 @@ const ParentDashboard: React.FC = () => {
                           size="small"
                         />
                         <Chip
-                          label={`Pending: ₹${calculatePendingAmount().toLocaleString()}`}
-                          color={calculatePendingAmount() > 0 ? "warning" : "default"}
+                          label={`Pending: ₹${child.pendingAmount.toLocaleString()}`}
+                          color={child.pendingAmount > 0 ? "warning" : "default"}
                           size="small"
                         />
                       </Box>
                       <Box mt={2}>
                         {(() => {
-                          const totalFees = child.totalFees || calculatePendingAmount() + child.paidAmount;
+                          const totalFees = child.paidAmount + child.pendingAmount;
                           const paidPercentage = totalFees > 0 ? (child.paidAmount / totalFees) * 100 : 0;
                           return (
                             <>
@@ -522,7 +457,7 @@ const ParentDashboard: React.FC = () => {
                               />
                               <Typography variant="body2" color="textSecondary" sx={{ mt: 1 }}>
                                 {paidPercentage.toFixed(0)}% paid
-                                {calculatePendingAmount() > 0 ? ' - Payment pending' : ' - All fees paid'}
+                                {child.pendingAmount > 0 ? ' - Payment pending' : ' - All fees paid'}
                               </Typography>
                             </>
                           );
@@ -599,7 +534,7 @@ const ParentDashboard: React.FC = () => {
                             {payment.studentName} - {payment.date}
                           </Typography>
                           <Typography variant="caption" color="textSecondary" component="span" display="block">
-                            {payment.paymentType || 'Payment'} • Receipt: {payment.receiptNumber}
+                            {payment.paymentType} ({payment.monthYear}) • Receipt: {payment.receiptNumber}
                           </Typography>
                         </>
                       }

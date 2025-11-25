@@ -10,5 +10,6 @@ namespace SchoolFeeManagementAPI.Interfaces.Services
         Task<ApiResponseDto<byte[]>> DownloadDocumentAsync(int documentId, int userId);
         Task<ApiResponseDto<string>> DeleteDocumentAsync(int documentId, int userId);
         Task<ApiResponseDto<IEnumerable<DocumentDto>>> GetDocumentsByStudentAsync(int studentId);
+        Task<ApiResponseDto<object>> GetParentDocumentsAsync(int userId);
     }
 }

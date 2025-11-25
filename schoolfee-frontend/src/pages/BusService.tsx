@@ -15,6 +15,8 @@ import {
   MenuItem,
   Tab,
   Tabs,
+  Alert,
+  Snackbar,
 } from '@mui/material';
 import { Add, DirectionsBus, CheckCircle, Schedule, Cancel } from '@mui/icons-material';
 import { DataGrid } from '@mui/x-data-grid';
@@ -26,8 +28,9 @@ interface BusRequest {
   id: number;
   studentId: number;
   studentName: string;
-  requestType: 'Add' | 'Remove' | 'Change';
-  status: 'Pending' | 'Approved' | 'Rejected';
+  studentId_Display: string;
+  requestType: number | null;
+  status: number | null;
   newDistanceFromSchool?: number;
   reason?: string;
   adminNotes?: string;
@@ -36,93 +39,186 @@ interface BusRequest {
   processedByUser?: string;
 }
 
+interface Student {
+  id: number;
+  firstName: string;
+  lastName: string;
+  studentId: string;
+}
+
 const BusService: React.FC = () => {
   const [requests, setRequests] = useState<BusRequest[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedTab, setSelectedTab] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [processDialogOpen, setProcessDialogOpen] = useState(false);
+  const [selectedRequest, setSelectedRequest] = useState<BusRequest | null>(null);
+  const [adminNotes, setAdminNotes] = useState('');
   const [newRequest, setNewRequest] = useState({
     studentId: '',
-    requestType: 'Add',
+    requestType: 1,
     newDistanceFromSchool: '',
     reason: '',
   });
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' });
   const { user } = useAuth();
 
   useEffect(() => {
     fetchRequests();
-  }, []);
+    if (user?.role === 'Parent') {
+      fetchStudents();
+    }
+  }, [user]);
 
   const fetchRequests = async () => {
     try {
       setLoading(true);
-      const endpoint = user?.role === 'Admin' ? '/BusService' : '/BusService/by-student/1';
-      const response = await api.get(endpoint);
+      const response = await api.get('/BusService');
       if (response.data.success) {
         setRequests(response.data.data);
       }
     } catch (error) {
       console.error('Error fetching requests:', error);
+      setSnackbar({ open: true, message: 'Failed to fetch requests', severity: 'error' });
     } finally {
       setLoading(false);
     }
   };
 
-  const getNextId = () => {
-    if (requests.length === 0) return 1;
-    return Math.max(...requests.map(r => r.id)) + 1;
+  const fetchStudents = async () => {
+    try {
+      const response = await api.get('/Student');
+      if (response.data.success) {
+        const userStudents = response.data.data.filter((student: any) => 
+          student.parentUserId === user?.id
+        );
+        setStudents(userStudents);
+      }
+    } catch (error) {
+      console.error('Error fetching students:', error);
+    }
   };
 
   const handleCreateRequest = async () => {
-    const newRequestData: BusRequest = {
-      id: getNextId(),
-      studentId: parseInt(newRequest.studentId) || 1,
-      studentName: 'Hari BS (Class 2-A)',
-      requestType: newRequest.requestType as 'Add' | 'Remove' | 'Change',
-      status: 'Pending',
-      newDistanceFromSchool: parseFloat(newRequest.newDistanceFromSchool) || undefined,
-      reason: newRequest.reason,
-      requestDate: new Date().toISOString().split('T')[0],
-    };
+    try {
+      const formData = new FormData();
+      formData.append('StudentId', newRequest.studentId);
+      formData.append('RequestType', newRequest.requestType.toString());
+      if (newRequest.newDistanceFromSchool) {
+        formData.append('NewDistanceFromSchool', newRequest.newDistanceFromSchool);
+      }
+      if (newRequest.reason) {
+        formData.append('Reason', newRequest.reason);
+      }
+
+      const response = await api.post('/BusService/request', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      
+      if (response.data.success) {
+        setSnackbar({ open: true, message: 'Request submitted successfully', severity: 'success' });
+        fetchRequests();
+        setDialogOpen(false);
+        setNewRequest({ studentId: '', requestType: 1, newDistanceFromSchool: '', reason: '' });
+      }
+    } catch (error: any) {
+      setSnackbar({ 
+        open: true, 
+        message: error.response?.data?.message || 'Failed to submit request', 
+        severity: 'error' 
+      });
+    }
+  };
+
+  const handleProcessRequest = async (status: number, request?: BusRequest) => {
+    const requestToProcess = request || selectedRequest;
+    if (!requestToProcess) return;
     
-    setRequests(prev => [newRequestData, ...prev]);
-    setDialogOpen(false);
-    setNewRequest({ studentId: '', requestType: 'Add', newDistanceFromSchool: '', reason: '' });
+    try {
+      const formData = new FormData();
+      formData.append('RequestId', requestToProcess.id.toString());
+      formData.append('Status', status.toString());
+      if (adminNotes) {
+        formData.append('AdminNotes', adminNotes);
+      }
+
+      const response = await api.post('/BusService/process', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      
+      if (response.data.success) {
+        setSnackbar({ open: true, message: 'Request processed successfully', severity: 'success' });
+        fetchRequests();
+        setProcessDialogOpen(false);
+        setSelectedRequest(null);
+        setAdminNotes('');
+      }
+    } catch (error: any) {
+      setSnackbar({ 
+        open: true, 
+        message: error.response?.data?.message || 'Failed to process request', 
+        severity: 'error' 
+      });
+    }
   };
 
-  const handleProcessRequest = async (id: number, status: 'Approved' | 'Rejected') => {
-    setRequests(prev => prev.map(request => 
-      request.id === id 
-        ? { 
-            ...request, 
-            status, 
-            processedDate: new Date().toISOString().split('T')[0],
-            processedByUser: user?.firstName || 'Admin'
-          }
-        : request
-    ));
-  };
-
-  const getStatusColor = (status: string) => {
+  const getStatusColor = (status: any) => {
+    if (status === null || status === undefined) return 'warning';
+    if (status === 'Approved') return 'success';
+    if (status === 'Pending') return 'warning';
+    if (status === 'Rejected') return 'error';
     switch (status) {
-      case 'Approved': return 'success';
-      case 'Pending': return 'warning';
-      case 'Rejected': return 'error';
-      default: return 'default';
+      case 2: return 'success'; // Approved
+      case 1: return 'warning'; // Pending
+      case 3: return 'error';   // Rejected
+      default: return 'warning';
+    }
+  };
+
+  const getStatusText = (status: any) => {
+    if (status === null || status === undefined) return 'Pending';
+    if (typeof status === 'string') return status;
+    switch (status) {
+      case 1: return 'Pending';
+      case 2: return 'Approved';
+      case 3: return 'Rejected';
+      default: return 'Pending';
+    }
+  };
+
+  const getRequestTypeText = (type: number | null | undefined) => {
+    if (type === null || type === undefined) return 'Add';
+    switch (type) {
+      case 1: return 'Add';
+      case 2: return 'Remove';
+      case 3: return 'Change';
+      default: return 'Add';
+    }
+  };
+
+  const getRequestTypeColor = (type: number | null | undefined) => {
+    if (type === null || type === undefined) return 'success';
+    switch (type) {
+      case 1: return 'success'; // Add
+      case 2: return 'error';   // Remove
+      case 3: return 'info';    // Change
+      default: return 'success';
     }
   };
 
   const columns: GridColDef[] = [
     { field: 'id', headerName: 'Request ID', width: 100 },
     { field: 'studentName', headerName: 'Student Name', width: 180 },
+    { field: 'studentId_Display', headerName: 'Student ID', width: 120 },
     { 
       field: 'requestType', 
       headerName: 'Service Type', 
       width: 130,
       renderCell: (params) => (
         <Chip
-          label={params.value}
-          color={params.value === 'Add' ? 'success' : params.value === 'Remove' ? 'error' : 'info'}
+          label={getRequestTypeText(params.value)}
+          color={getRequestTypeColor(params.value) as any}
           size="small"
           variant="outlined"
         />
@@ -134,19 +230,19 @@ const BusService: React.FC = () => {
       width: 130,
       renderCell: (params) => params.value ? `${params.value} km` : 'N/A'
     },
-    { field: 'reason', headerName: 'Reason/Notes', width: 250 },
+    { field: 'reason', headerName: 'Reason/Notes', width: 200 },
     {
       field: 'status',
       headerName: 'Status',
       width: 130,
       renderCell: (params) => (
         <Chip
-          label={params.value}
+          label={getStatusText(params.value)}
           color={getStatusColor(params.value) as any}
           size="small"
           icon={
-            params.value === 'Approved' ? <CheckCircle /> :
-            params.value === 'Pending' ? <Schedule /> : <Cancel />
+            params.value === 2 ? <CheckCircle /> :
+            params.value === 1 ? <Schedule /> : <Cancel />
           }
         />
       ),
@@ -161,37 +257,53 @@ const BusService: React.FC = () => {
       field: 'actions',
       headerName: 'Actions',
       width: 180,
+      sortable: false,
+      filterable: false,
       renderCell: (params) => {
-        return user?.role === 'Admin' && params.row.status === 'Pending' ? (
-          <Box display="flex" gap={1}>
-            <Button
-              size="small"
-              variant="contained"
-              color="success"
-              onClick={() => handleProcessRequest(params.row.id, 'Approved')}
-            >
-              Approve
-            </Button>
-            <Button
-              size="small"
-              variant="contained"
-              color="error"
-              onClick={() => handleProcessRequest(params.row.id, 'Rejected')}
-            >
-              Reject
-            </Button>
-          </Box>
-        ) : (
-          <Typography variant="body2" color="textSecondary">
-            {params.row.status === 'Pending' ? 'Awaiting Review' : params.row.status}
-          </Typography>
+        const isPending = params.row.status === 'Pending' || params.row.status === 1 || params.row.status === null || params.row.status === undefined;
+        const isAdmin = user?.role === 'Admin';
+        
+        if (isAdmin && isPending) {
+          return (
+            <Box display="flex" gap={1}>
+              <Button
+                size="small"
+                variant="contained"
+                color="success"
+                onClick={() => handleProcessRequest(2, params.row)}
+              >
+                Approve
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                color="error"
+                onClick={() => handleProcessRequest(3, params.row)}
+              >
+                Reject
+              </Button>
+            </Box>
+          );
+        }
+        
+        return (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => {
+              setSelectedRequest(params.row);
+              setProcessDialogOpen(true);
+            }}
+          >
+            View
+          </Button>
         );
       },
     },
   ];
 
-  const pendingRequests = requests.filter(r => r.status === 'Pending');
-  const approvedRequests = requests.filter(r => r.status === 'Approved');
+  const pendingRequests = requests.filter(r => r.status === 'Pending' || r.status === 1 || r.status === null || r.status === undefined);
+  const approvedRequests = requests.filter(r => r.status === 'Approved' || r.status === 2);
 
   return (
     <Box className="animate-fade-in">
@@ -358,10 +470,19 @@ const BusService: React.FC = () => {
             <Grid item xs={12}>
               <TextField
                 fullWidth
-                label="Student ID"
+                select
+                label="Select Student"
                 value={newRequest.studentId}
                 onChange={(e) => setNewRequest({ ...newRequest, studentId: e.target.value })}
-              />
+                disabled={students.length === 0}
+                helperText={students.length === 0 ? 'No students found' : ''}
+              >
+                {students.map((student) => (
+                  <MenuItem key={student.id} value={student.id.toString()}>
+                    {student.firstName} {student.lastName} ({student.studentId})
+                  </MenuItem>
+                ))}
+              </TextField>
             </Grid>
             <Grid item xs={12} sm={6}>
               <TextField
@@ -369,11 +490,11 @@ const BusService: React.FC = () => {
                 select
                 label="Request Type"
                 value={newRequest.requestType}
-                onChange={(e) => setNewRequest({ ...newRequest, requestType: e.target.value })}
+                onChange={(e) => setNewRequest({ ...newRequest, requestType: parseInt(e.target.value) })}
               >
-                <MenuItem value="Add">Add Bus Service</MenuItem>
-                <MenuItem value="Remove">Remove Bus Service</MenuItem>
-                <MenuItem value="Change">Change Bus Service</MenuItem>
+                <MenuItem value={1}>Add Bus Service</MenuItem>
+                <MenuItem value={2}>Remove Bus Service</MenuItem>
+                <MenuItem value={3}>Change Bus Service</MenuItem>
               </TextField>
             </Grid>
             <Grid item xs={12} sm={6}>
@@ -383,7 +504,7 @@ const BusService: React.FC = () => {
                 label="Distance from School (km)"
                 value={newRequest.newDistanceFromSchool}
                 onChange={(e) => setNewRequest({ ...newRequest, newDistanceFromSchool: e.target.value })}
-                disabled={newRequest.requestType === 'Remove'}
+                disabled={newRequest.requestType === 2}
               />
             </Grid>
             <Grid item xs={12}>
@@ -400,11 +521,91 @@ const BusService: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleCreateRequest}>
+          <Button 
+            variant="contained" 
+            onClick={handleCreateRequest}
+            disabled={!newRequest.studentId || (newRequest.requestType !== 2 && !newRequest.newDistanceFromSchool)}
+          >
             Submit Request
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={processDialogOpen} onClose={() => setProcessDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>{user?.role === 'Admin' && (selectedRequest?.status === 1 || selectedRequest?.status === null || selectedRequest?.status === undefined) ? 'Process Bus Service Request' : 'Bus Service Request Details'}</DialogTitle>
+        <DialogContent>
+          {selectedRequest && (
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="body1" gutterBottom>
+                <strong>Student:</strong> {selectedRequest.studentName}
+              </Typography>
+              <Typography variant="body1" gutterBottom>
+                <strong>Request Type:</strong> {getRequestTypeText(selectedRequest.requestType)}
+              </Typography>
+              {selectedRequest.newDistanceFromSchool && (
+                <Typography variant="body1" gutterBottom>
+                  <strong>Distance:</strong> {selectedRequest.newDistanceFromSchool} km
+                </Typography>
+              )}
+              {selectedRequest.reason && (
+                <Typography variant="body1" gutterBottom>
+                  <strong>Reason:</strong> {selectedRequest.reason}
+                </Typography>
+              )}
+              <Typography variant="body1" gutterBottom>
+                <strong>Status:</strong> {getStatusText(selectedRequest.status)}
+              </Typography>
+              {selectedRequest.adminNotes && (
+                <Typography variant="body1" gutterBottom>
+                  <strong>Admin Notes:</strong> {selectedRequest.adminNotes}
+                </Typography>
+              )}
+              {user?.role === 'Admin' && (selectedRequest.status === 1 || selectedRequest.status === null || selectedRequest.status === undefined) && (
+                <TextField
+                  fullWidth
+                  multiline
+                  rows={3}
+                  label="Admin Notes"
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  sx={{ mt: 2 }}
+                />
+              )}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setProcessDialogOpen(false)}>Close</Button>
+          {user?.role === 'Admin' && (selectedRequest?.status === 1 || selectedRequest?.status === null || selectedRequest?.status === undefined) && (
+            <>
+              <Button 
+                variant="contained" 
+                color="error"
+                onClick={() => handleProcessRequest(3)}
+              >
+                Reject
+              </Button>
+              <Button 
+                variant="contained" 
+                color="success"
+                onClick={() => handleProcessRequest(2)}
+              >
+                Approve
+              </Button>
+            </>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={6000}
+        onClose={() => setSnackbar({ ...snackbar, open: false })}
+      >
+        <Alert severity={snackbar.severity} onClose={() => setSnackbar({ ...snackbar, open: false })}>
+          {snackbar.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };

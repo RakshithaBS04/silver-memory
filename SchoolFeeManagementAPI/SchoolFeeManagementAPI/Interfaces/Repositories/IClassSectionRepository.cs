@@ -8,5 +8,6 @@ namespace SchoolFeeManagementAPI.Interfaces.Repositories
         Task<IEnumerable<ClassSection>> GetByClassAsync(int classNum);
         Task<bool> ClassSectionExistsAsync(int classNum, string section);
         Task UpdateStudentCountAsync(int classSectionId);
+        Task<IEnumerable<ClassSection>> GetAllWithStaffAsync();
     }
 }

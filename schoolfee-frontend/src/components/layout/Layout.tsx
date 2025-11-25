@@ -92,9 +92,6 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   useEffect(() => {
     if (user) {
       fetchUnreadCount();
-      // Refresh count every 30 seconds
-      const interval = setInterval(fetchUnreadCount, 30000);
-      return () => clearInterval(interval);
     }
   }, [user]);
 
